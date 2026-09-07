@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from xml.etree import ElementTree
 
@@ -101,6 +102,22 @@ def _flatten_iptc(image: Any, payload: dict[str, Any]) -> None:
         _put(payload, aliases.get(tag, f"IPTC {tag}"), value)
 
 
+def _unwrap_novelai_user_comment(payload: dict[str, Any]) -> None:
+    raw = payload.get("UserComment")
+    if not isinstance(raw, str) or not raw.lstrip().startswith("{"):
+        return
+    try:
+        envelope = json.loads(raw)
+    except json.JSONDecodeError:
+        return
+    if not isinstance(envelope, dict):
+        return
+    for key in ("Comment", "Description", "Software", "Source", "Title"):
+        value = envelope.get(key)
+        if value not in (None, "", [], {}):
+            payload.setdefault(key, value)
+
+
 def extract_image_metadata(image: Any) -> dict[str, Any]:
     """Flatten Pillow info and EXIF fields into JSON-safe metadata."""
     payload: dict[str, Any] = {}
@@ -125,4 +142,5 @@ def extract_image_metadata(image: Any) -> dict[str, Any]:
         pass
     _flatten_iptc(image, payload)
     _flatten_xmp(payload)
+    _unwrap_novelai_user_comment(payload)
     return payload

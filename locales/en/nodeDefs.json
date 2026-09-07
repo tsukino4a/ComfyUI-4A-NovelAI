@@ -66,6 +66,7 @@
       "width": {"name": "Width"},
       "height": {"name": "Height"},
       "streaming": {"name": "Streaming", "tooltip": "Enable the NovelAI SSE streaming API."},
+      "save_webp": {"name": "Save as WebP", "tooltip": "Request lossless WebP from NovelAI when enabled; otherwise request PNG."},
       "seed": {"name": "Seed"},
       "steps": {"name": "Steps"},
       "cfg": {"name": "CFG"},
@@ -77,15 +78,15 @@
     },
     "outputs": {
       "0": {"name": "Image", "tooltip": "Standard ComfyUI image batch returned by NovelAI."},
-      "1": {"name": "Raw Result", "tooltip": "Original NovelAI PNG bytes for the NAI Original Image Saver."}
+      "1": {"name": "Raw Result", "tooltip": "Original NovelAI PNG or lossless WebP bytes for the NAI Original Image Saver."}
     }
   },
   "NovelAI4AOriginalSaver": {
     "display_name": "NAI Original Image Saver",
-    "description": "Saves the original PNG returned by NovelAI directly to ComfyUI output without re-encoding, preserving all original metadata.",
+    "description": "Saves the original PNG or lossless WebP returned by NovelAI directly to ComfyUI output without re-encoding, preserving all original metadata.",
     "inputs": {
       "result": {"name": "Raw Result"},
-      "filename": {"name": "Filename", "tooltip": "Supports %time and %date; the extension is always PNG."},
+      "filename": {"name": "Filename", "tooltip": "Supports %time and %date; the extension follows the original PNG or WebP result."},
       "path": {"name": "Path", "tooltip": "Relative path under ComfyUI output. Supports %time and %date."},
       "time_format": {"name": "Time Format", "tooltip": "Python strftime format used by %time."}
     },

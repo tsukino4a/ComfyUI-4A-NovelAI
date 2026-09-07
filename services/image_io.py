@@ -145,25 +145,55 @@ def _prepare_precise_source(source: Image.Image) -> bytes:
 @dataclass(frozen=True)
 class ImageResult:
     filename: str
+    # Keep the legacy field name/order so existing callers can still construct
+    # ImageResult(filename, png, pixels). `content` is the format-neutral view.
     png: bytes
     pixels: np.ndarray
+    image_format: str = "png"
+
+    @property
+    def content(self) -> bytes:
+        return self.png
 
 
-def _decode_png(name: str, content: bytes) -> ImageResult:
+def detect_image_format(content: bytes) -> str | None:
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if (
+        len(content) >= 12
+        and content[:4] == b"RIFF"
+        and content[8:12] == b"WEBP"
+    ):
+        return "webp"
+    return None
+
+
+def _decode_image(name: str, content: bytes) -> ImageResult:
+    detected_format = detect_image_format(content)
+    if detected_format is None:
+        raise NovelAIError("NovelAI 返回了非 PNG/WebP 图片。")
     try:
         with Image.open(io.BytesIO(content)) as image:
-            if image.format != "PNG":
-                raise NovelAIError("NovelAI 返回了非 PNG 图片。")
+            image_format = str(image.format or "").lower()
+            if image_format != detected_format:
+                raise NovelAIError("NovelAI 返回的图片格式与文件内容不一致。")
             rgb = image.convert("RGB")
             pixels = np.asarray(rgb, dtype=np.float32) / 255.0
     except NovelAIError:
         raise
     except Exception as exc:
-        raise NovelAIError("无法解码 NovelAI 返回的 PNG 图片。") from exc
+        raise NovelAIError("无法解码 NovelAI 返回的 PNG/WebP 图片。") from exc
+    original_name = Path(name).name
+    extension = f".{detected_format}"
+    if not original_name:
+        original_name = f"image{extension}"
+    elif Path(original_name).suffix.lower() != extension:
+        original_name = f"{Path(original_name).stem or 'image'}{extension}"
     return ImageResult(
-        filename=Path(name).name or "image.png",
+        filename=original_name,
         png=bytes(content),
         pixels=np.ascontiguousarray(pixels),
+        image_format=detected_format,
     )
 
 
@@ -177,14 +207,15 @@ def parse_image_response(content: bytes) -> list[ImageResult]:
                 names = sorted(
                     name
                     for name in archive.namelist()
-                    if not name.endswith("/") and name.lower().endswith(".png")
+                    if not name.endswith("/")
+                    and Path(name).suffix.lower() in {".png", ".webp"}
                 )
                 if not names:
-                    raise NovelAIError("NovelAI ZIP 响应中没有 PNG 图片。")
-                return [_decode_png(name, archive.read(name)) for name in names]
+                    raise NovelAIError("NovelAI ZIP 响应中没有 PNG/WebP 图片。")
+                return [_decode_image(name, archive.read(name)) for name in names]
         except zipfile.BadZipFile as exc:
             raise NovelAIError("NovelAI 返回了损坏的 ZIP 响应。") from exc
-    return [_decode_png("image.png", content)]
+    return [_decode_image("image", content)]
 
 
 def results_to_tensor(results: list[ImageResult]):
@@ -218,9 +249,11 @@ def save_original_previews(
     target_directory.mkdir(parents=True, exist_ok=True)
     descriptors = []
     for index, result in enumerate(results):
-        filename = f"novelai_{uuid.uuid4().hex}_{index:02d}.png"
+        filename = (
+            f"novelai_{uuid.uuid4().hex}_{index:02d}.{result.image_format}"
+        )
         target = target_directory / filename
-        target.write_bytes(result.png)
+        target.write_bytes(result.content)
         descriptors.append(
             {"filename": filename, "subfolder": subfolder, "type": "temp"}
         )

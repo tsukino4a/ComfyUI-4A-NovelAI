@@ -15,6 +15,7 @@ import {
 import {
   applyNaiSamplerRatioHint,
   applyNaiSamplerSettingsPlan,
+  findConnectedNaiSamplers,
   resolveConnectedNaiSampler,
   restoreNaiSamplerParameters,
   restoreNaiSamplerResolution,
@@ -24,9 +25,26 @@ import {
 
 export const NAI_TRACK_INPUT_PREFIX = "pm4a_track_";
 export const NAI_SCHEDULER_PREPARE_ROUTE = "/nai4a/api/scheduler/prepare";
+const SEED_MAX = 0xFFFFFFFF;
 
 function asText(value) {
   return String(value?.message || value || "");
+}
+
+function advanceSeedWidget(node) {
+  const seedInput = node?.inputs?.find((input) => input?.name === "seed");
+  if (seedInput?.link != null) return;
+  const seed = node?.widgets?.find((widget) => widget?.name === "seed");
+  if (!seed) return;
+  const mode = node.widgets.find((widget) => widget?.name === "control_after_generate")?.value;
+  const current = Math.trunc(Number(seed.value)) || 0;
+  let next = current;
+  if (mode === "increment") next = current >= SEED_MAX ? 0 : current + 1;
+  else if (mode === "decrement") next = current <= 0 ? SEED_MAX : current - 1;
+  else if (mode === "randomize") next = Math.floor(Math.random() * (SEED_MAX + 1));
+  else return;
+  seed.value = next;
+  if (seed.inputEl) seed.inputEl.value = next;
 }
 
 export function naiSchedulerConnectedDynamicTracks(node) {
@@ -162,8 +180,12 @@ export async function runNaiSerialBatch(payload = {}, deps = {}) {
       }
       const promptId = readPromptId(queued);
       if (!promptId) return fail(executionIndex, t("ComfyUI 没有返回 prompt_id"), completed);
+      for (const samplerNode of findConnectedNaiSamplers(node)) {
+        advanceSeedWidget(samplerNode);
+      }
       completed += 1;
     }
+    advanceSeedWidget(node);
     setUi?.({ error: "" });
     return { status: "ok", completed };
   } finally {

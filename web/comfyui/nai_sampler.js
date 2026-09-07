@@ -52,6 +52,32 @@ function naiToggleOn(widget) {
   return widget?.value === true || widget?.value === 1 || widget?.value === "true";
 }
 
+function setupNaiSamplerOutputFormat(node) {
+  if (!node || node.__nai4aOutputFormatReady) return false;
+  const streamingWidget = node.widgets?.find((widget) => widget?.name === "streaming");
+  const saveWebpWidget = node.widgets?.find((widget) => widget?.name === "save_webp");
+  if (!streamingWidget || !saveWebpWidget) return false;
+
+  node.__nai4aOutputFormatReady = true;
+  const streamingIndex = node.widgets.indexOf(streamingWidget);
+  const saveWebpIndex = node.widgets.indexOf(saveWebpWidget);
+  if (streamingIndex >= 0 && saveWebpIndex >= 0 && saveWebpIndex !== streamingIndex + 1) {
+    node.widgets.splice(saveWebpIndex, 1);
+    node.widgets.splice(streamingIndex + 1, 0, saveWebpWidget);
+  }
+
+  const originalConfigure = node.onConfigure?.bind(node);
+  node.onConfigure = function (info) {
+    const values = info?.widgets_values;
+    if (Array.isArray(values) && values.length === this.widgets.length - 1) {
+      const index = this.widgets.indexOf(saveWebpWidget);
+      if (index >= 0) values.splice(index, 0, false);
+    }
+    return originalConfigure?.apply(this, arguments);
+  };
+  return true;
+}
+
 function imageInputControlWidgets(node) {
   const budgetWidget = node?.widgets?.find((widget) => widget?.name === "scale_to_budget");
   const sizeClassWidget = node?.widgets?.find((widget) => widget?.name === "size_class");
@@ -675,10 +701,19 @@ app.registerExtension({
     });
   },
   loadedGraphNode(node) {
-    if (naiNodeClass(node) !== NAI_IMAGE_INPUT_NODE_CLASS) return;
-    setupNaiImageInputNode(node);
+    const className = naiNodeClass(node);
+    if (className === NAI_SAMPLER_NODE_CLASS) setupNaiSamplerOutputFormat(node);
+    if (className === NAI_IMAGE_INPUT_NODE_CLASS) setupNaiImageInputNode(node);
   },
   async beforeRegisterNodeDef(nodeType, nodeData) {
+    if (nodeData.name === NAI_SAMPLER_NODE_CLASS) {
+      const originalCreated = nodeType.prototype.onNodeCreated;
+      nodeType.prototype.onNodeCreated = function () {
+        originalCreated?.apply(this, arguments);
+        setupNaiSamplerOutputFormat(this);
+      };
+      return;
+    }
     if (nodeData.name !== NAI_IMAGE_INPUT_NODE_CLASS) return;
     const originalCreated = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {

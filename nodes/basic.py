@@ -58,6 +58,8 @@ def _create_stream_previewer(total_steps: int):
                 source.load()
                 preview = source.copy()
                 image_format = str(source.format or "PNG").upper()
+            # ComfyUI's websocket preview protocol supports PNG/JPEG only.
+            # The final NovelAI bytes remain untouched in NAI_RESULT.
             if image_format not in {"JPEG", "PNG"}:
                 image_format = "PNG"
             if str(event.get("event_type", "")) == "final":
@@ -533,6 +535,9 @@ class NAISamplerNode:
                     "INT",
                     {"default": 0, "min": 0, "max": 0xFFFFFFFF},
                 ),
+                # Appended to preserve positional widget values in older workflows.
+                # The frontend displays it directly below `streaming`.
+                "save_webp": ("BOOLEAN", {"default": False}),
             },
             "optional": {
                 "references": ("NAI_REFERENCES",),
@@ -567,6 +572,7 @@ class NAISamplerNode:
         streaming=True,
         references=None,
         image_source=None,
+        save_webp=False,
     ):
         selected = model_id(model)
         character_data = _character_document(characters)
@@ -588,6 +594,7 @@ class NAISamplerNode:
                 "cfg_rescale": cfg_rescale,
                 "strength": strength,
                 "noise": noise,
+                "image_format": "webp" if save_webp else "png",
             }
         )
         resources = _existing_references(references)
@@ -632,7 +639,7 @@ class NAISamplerNode:
         else:
             results = client.generate(payload, attachments)
         ACCOUNT_CACHE.clear()
-        raw_result = tuple(result.png for result in results)
+        raw_result = tuple(result.content for result in results)
         return {
             "ui": {"images": save_original_previews(results)},
             "result": (results_to_tensor(results), raw_result),

@@ -6,11 +6,11 @@
 
 中文视频介绍（Bilibili）：https://www.bilibili.com/video/BV1Cz4968EVi
 
-面向 ComfyUI 的独立 NovelAI 生图插件，仅支持 NovelAI Diffusion V4.5 及之后的模型。提供 NAI 原生提示词调度、多角色提示词、文生图 / 图生图 / 局部重绘、Vibe 与精准参考、元数据复用、账户额度监控，以及不重新编码的 NovelAI 原始 PNG 保存。
+面向 ComfyUI 的独立 NovelAI 生图插件，仅支持 NovelAI Diffusion V4.5 及之后的模型。提供 NAI 原生提示词调度、多角色提示词、文生图 / 图生图 / 局部重绘、Vibe 与精准参考、元数据复用、账户额度监控，以及不重新编码的 NovelAI 原始 PNG / 无损 WebP 保存。
 
-**当前版本：1.0.3** — 缓存 Wildcard 叶子数量，大文件夹 `__key__` 在第一次统计后展开不再全库重扫。
+**当前版本：1.1.0** — 可请求 NovelAI 返回无损 WebP，并修复批量种子刷新和 WebP 元数据读取。
 
-**1.0.2** — 补上官方 DPM++ 2M SDE 采样器（`k_dpmpp_2m_sde`）。
+**1.0.3** — 缓存 Wildcard 叶子数量，大文件夹 `__key__` 在第一次统计后展开不再全库重扫。
 
 > 本项目是非官方社区扩展，与 NovelAI 官方无隶属关系。生成、Vibe 编码与参考功能可能按 NovelAI 账户及当前 API 规则消耗 Anlas；请使用自己的 Persistent API Token。
 
@@ -56,7 +56,7 @@
 
 ### 一个采样器覆盖文生图、图生图与局部重绘
 
-NAI 采样器分别接收正面提示词、负面提示词、角色 JSON、模型、采样参数、分辨率与可选参考资源。它支持 NovelAI 流式接口的实时进度预览，并同时输出标准 ComfyUI `IMAGE` 与未经改写的原始 PNG 字节 `NAI_RESULT`。
+NAI 采样器分别接收正面提示词、负面提示词、角色 JSON、模型、采样参数、分辨率与可选参考资源。它支持 NovelAI 流式接口的实时进度预览，可请求 PNG 或无损 WebP，并同时输出标准 ComfyUI `IMAGE` 与未经改写的原始图片字节 `NAI_RESULT`。
 
 连接 NAI 图像输入后，模式看的是图和遮罩里有没有内容，而不是线有没有接上：
 
@@ -90,7 +90,7 @@ NAI 元数据一键应用只接受 NovelAI 原图，可分别开关正面提示�
   <img src="docs/images/metadata.png" alt="NAI 元数据工具" width="900">
 </p>
 
-### 本地 Token、额度监控与原始 PNG 保存
+### 本地 Token、额度监控与原图保存
 
 可在 **设置 → 4A NovelAI → 账户 → Token 与 Anlas** 或 NAI 用量监控节点中配置 Persistent API Token。Token 只发送到本机 ComfyUI 后端，并保存在工作流之外：
 
@@ -98,7 +98,7 @@ NAI 元数据一键应用只接受 NovelAI 原图，可分别开关正面提示�
 <ComfyUI user>/ComfyUI-4A-NovelAI/credentials.json
 ```
 
-Token 不会写入工作流、生成图片元数据、浏览器设置或插件日志。NAI 用量监控会显示订阅等级、订阅与购买 Anlas，以及当前 V5 免费额度。NAI 原图保存节点把 NovelAI 返回的 PNG 直接写入 ComfyUI output，不重新编码并保留服务端元数据。
+Token 不会写入工作流、生成图片元数据、浏览器设置或插件日志。NAI 用量监控会显示订阅等级、订阅与购买 Anlas，以及当前 V5 免费额度。NAI 原图保存节点把 NovelAI 返回的 PNG 或无损 WebP 直接写入 ComfyUI output，不重新编码并保留服务端元数据。
 
 <p align="center">
   <img src="docs/images/usage.png" alt="NAI 用量监控" width="720">
@@ -140,7 +140,7 @@ python install.py
 | NAI 参考资源 | 管理互斥的 Vibe 或精准参考卡片 |
 | NAI 图像输入 | 管理底图、遮罩、强度、噪声与分辨率；空遮罩仍按图生图处理 |
 | NAI 采样器 | 提交文生图、图生图或局部重绘请求，并输出解码图像与原始结果 |
-| NAI 原图保存 | 不重新编码地保存 NovelAI 原始 PNG |
+| NAI 原图保存 | 不重新编码地保存 NovelAI 原始 PNG 或无损 WebP |
 | NAI 元数据加载器 | 查看元数据，并将单项或组合内容发送到 NAI 节点 |
 | NAI 元数据一键应用 | 从拖入或选择的图片应用指定 NovelAI 元数据字段 |
 

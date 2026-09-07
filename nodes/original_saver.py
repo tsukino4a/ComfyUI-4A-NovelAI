@@ -1,4 +1,4 @@
-"""Save NovelAI's returned PNG bytes without re-encoding them."""
+"""Save NovelAI's returned PNG or WebP bytes without re-encoding them."""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ except ImportError:  # pragma: no cover - standalone test collection
     folder_paths = None  # type: ignore
 
 from ..services.core import NovelAIError
+from ..services.image_io import detect_image_format
 
 
 _UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def _render_time(value: str, now: datetime, time_format: str) -> str:
@@ -57,37 +57,48 @@ def _output_directory(value: str, now: datetime, time_format: str) -> Path:
 
 def _filename_stem(value: str, now: datetime, time_format: str) -> str:
     rendered = _render_time(value, now, time_format).strip()
-    if rendered.lower().endswith(".png"):
-        rendered = rendered[:-4]
+    suffix = Path(rendered).suffix.lower()
+    if suffix in {".png", ".webp"}:
+        rendered = rendered[: -len(suffix)]
     rendered = _UNSAFE_FILENAME.sub("_", rendered).strip(". ")
     if not rendered:
         rendered = _UNSAFE_FILENAME.sub("_", _render_time("%time", now, time_format))
     return rendered or "NovelAI"
 
 
-def _result_images(value: Any) -> list[bytes]:
+def _result_images(value: Any) -> list[tuple[bytes, str]]:
     if not isinstance(value, (list, tuple)) or not value:
         raise NovelAIError("result 必须连接 NAI 采样器的 NAI_RESULT 输出。")
-    images: list[bytes] = []
-    for index, png in enumerate(value):
-        if not isinstance(png, (bytes, bytearray, memoryview)):
-            raise NovelAIError(f"NAI_RESULT 第 {index + 1} 张图片缺少原始 PNG。")
-        content = bytes(png)
-        if not content.startswith(_PNG_SIGNATURE):
-            raise NovelAIError(f"NAI_RESULT 第 {index + 1} 张图片不是有效 PNG。")
-        images.append(content)
+    images: list[tuple[bytes, str]] = []
+    for index, image in enumerate(value):
+        if not isinstance(image, (bytes, bytearray, memoryview)):
+            raise NovelAIError(f"NAI_RESULT 第 {index + 1} 张图片缺少原始数据。")
+        content = bytes(image)
+        image_format = detect_image_format(content)
+        if image_format is None:
+            raise NovelAIError(
+                f"NAI_RESULT 第 {index + 1} 张图片不是有效 PNG/WebP。"
+            )
+        images.append((content, image_format))
     return images
 
 
-def _write_unique(parent: Path, stem: str, png: bytes, index: int, total: int) -> Path:
+def _write_unique(
+    parent: Path,
+    stem: str,
+    content: bytes,
+    image_format: str,
+    index: int,
+    total: int,
+) -> Path:
     base = stem if total == 1 else f"{stem}_{index + 1:02d}"
     attempt = 0
     while True:
         suffix = "" if attempt == 0 else f"_{attempt:02d}"
-        target = parent / f"{base}{suffix}.png"
+        target = parent / f"{base}{suffix}.{image_format}"
         try:
             with target.open("xb") as handle:
-                handle.write(png)
+                handle.write(content)
             return target
         except FileExistsError:
             attempt += 1
@@ -133,11 +144,12 @@ class NAIOriginalImageSaverNode:
         output_directory.mkdir(parents=True, exist_ok=True)
         stem = _filename_stem(filename, now, time_format)
         previews: list[dict[str, str]] = []
-        for index, png in enumerate(images):
+        for index, (content, image_format) in enumerate(images):
             target = _write_unique(
                 output_directory,
                 stem,
-                png,
+                content,
+                image_format,
                 index,
                 len(images),
             )

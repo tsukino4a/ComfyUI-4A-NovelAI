@@ -66,6 +66,7 @@
       "width": {"name": "宽度"},
       "height": {"name": "高度"},
       "streaming": {"name": "流式生成", "tooltip": "启用 NovelAI SSE 流式接口。"},
+      "save_webp": {"name": "保存为 WebP", "tooltip": "开启后请求 NovelAI 返回无损 WebP；关闭时返回 PNG。"},
       "seed": {"name": "种子"},
       "steps": {"name": "步数"},
       "cfg": {"name": "CFG"},
@@ -77,15 +78,15 @@
     },
     "outputs": {
       "0": {"name": "图像", "tooltip": "NovelAI 返回的标准 ComfyUI 图像批次。"},
-      "1": {"name": "原始结果", "tooltip": "包含 NovelAI 原始 PNG 字节，供 NAI 原图保存节点使用。"}
+      "1": {"name": "原始结果", "tooltip": "包含 NovelAI 原始 PNG 或无损 WebP 字节，供 NAI 原图保存节点使用。"}
     }
   },
   "NovelAI4AOriginalSaver": {
     "display_name": "NAI 原图保存",
-    "description": "将 NovelAI 返回的原始 PNG 直接保存到 ComfyUI output，不重新编码并完整保留原始元数据。",
+    "description": "将 NovelAI 返回的原始 PNG 或无损 WebP 直接保存到 ComfyUI output，不重新编码并完整保留原始元数据。",
     "inputs": {
       "result": {"name": "原始结果"},
-      "filename": {"name": "文件名", "tooltip": "支持 %time 和 %date；扩展名固定为 PNG。"},
+      "filename": {"name": "文件名", "tooltip": "支持 %time 和 %date；扩展名根据原始结果自动使用 PNG 或 WebP。"},
       "path": {"name": "路径", "tooltip": "ComfyUI output 目录下的相对路径，支持 %time 和 %date。"},
       "time_format": {"name": "时间格式", "tooltip": "用于 %time 的 Python strftime 格式。"}
     },

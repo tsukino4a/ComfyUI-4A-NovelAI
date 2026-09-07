@@ -214,6 +214,9 @@ def validate_sampling(settings: dict[str, Any]) -> dict[str, Any]:
         raise NovelAIError(f"不支持的 sampler：{result['sampler']}")
     if result["scheduler"] not in SCHEDULERS:
         raise NovelAIError(f"不支持的 scheduler：{result['scheduler']}")
+    result["image_format"] = str(result.get("image_format", "png")).lower()
+    if result["image_format"] not in {"png", "webp"}:
+        raise NovelAIError(f"不支持的 image_format：{result['image_format']}")
     return result
 
 
@@ -383,7 +386,7 @@ def build_generation_request(
         "sm": False,
         "sm_dyn": False,
         "legacy_v3_extend": False,
-        "image_format": "png",
+        "image_format": clean["image_format"],
         "v4_prompt": positive_v4,
         "v4_negative_prompt": negative_v4,
         "use_coords": positive_v4["use_coords"],

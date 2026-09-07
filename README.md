@@ -6,11 +6,11 @@ Companion prompt library: [ComfyUI-4A-Prompt-Manager](https://github.com/tsukino
 
 Chinese video guide (Bilibili): https://www.bilibili.com/video/BV1Cz4968EVi
 
-A standalone NovelAI image-generation plugin for ComfyUI, supporting NovelAI Diffusion V4.5 and later only. It provides native NAI prompt scheduling, multi-character prompting, text-to-image / image-to-image / inpainting, Vibe and Precise Reference resources, metadata reuse, account usage monitoring, and lossless saving of NovelAI's original PNG output.
+A standalone NovelAI image-generation plugin for ComfyUI, supporting NovelAI Diffusion V4.5 and later only. It provides native NAI prompt scheduling, multi-character prompting, text-to-image / image-to-image / inpainting, Vibe and Precise Reference resources, metadata reuse, account usage monitoring, and byte-for-byte saving of NovelAI's original PNG or lossless WebP output.
 
-**Current release: 1.0.3** — cache Wildcard leaf sizes so large folder `__key__` expands stay fast after the first count.
+**Current release: 1.1.0** — request lossless WebP from NovelAI, and fix batch seed refresh plus WebP metadata reading.
 
-**1.0.2** — add the official DPM++ 2M SDE sampler (`k_dpmpp_2m_sde`).
+**1.0.3** — cache Wildcard leaf sizes so large folder `__key__` expands stay fast after the first count.
 
 > This is an unofficial community extension and is not affiliated with NovelAI. Generation, Vibe encoding, and reference features may consume Anlas according to your NovelAI account and the active API rules. Use your own Persistent API Token.
 
@@ -56,7 +56,7 @@ The wildcard-selection seed is separate from the image seed on NAI Sampler. Duri
 
 ### One sampler for txt2img, img2img, and inpainting
 
-NAI Sampler accepts separate positive, negative, character JSON, model, sampling, resolution, and optional reference inputs. It can use NovelAI's streaming endpoint for live progress previews and returns both a normal ComfyUI `IMAGE` and the untouched original PNG bytes as `NAI_RESULT`.
+NAI Sampler accepts separate positive, negative, character JSON, model, sampling, resolution, and optional reference inputs. It can use NovelAI's streaming endpoint for live progress previews, request PNG or lossless WebP, and return both a normal ComfyUI `IMAGE` and the untouched original image bytes as `NAI_RESULT`.
 
 Connect NAI Image Input to switch modes from the image and mask contents, not from whether the mask socket is wired:
 
@@ -90,7 +90,7 @@ NAI Meta Apply accepts original NovelAI images and independently toggles positiv
   <img src="docs/images/metadata.png" alt="NAI metadata tools" width="900">
 </p>
 
-### Local Token storage, usage monitoring, and original PNG saving
+### Local Token storage, usage monitoring, and original image saving
 
 Configure the Persistent API Token from **Settings → 4A NovelAI → Account → Token & Anlas** or from NAI Usage Monitor. The Token is sent only to the local ComfyUI backend and stored outside workflows at:
 
@@ -98,7 +98,7 @@ Configure the Persistent API Token from **Settings → 4A NovelAI → Account �
 <ComfyUI user>/ComfyUI-4A-NovelAI/credentials.json
 ```
 
-It is not written into workflows, generated-image metadata, browser settings, or plugin logs. NAI Usage Monitor displays the subscription tier, included and purchased Anlas, and the available V5 allowance. NAI Original Image Saver writes NovelAI's returned PNG directly to ComfyUI output without re-encoding, preserving the provider metadata.
+It is not written into workflows, generated-image metadata, browser settings, or plugin logs. NAI Usage Monitor displays the subscription tier, included and purchased Anlas, and the available V5 allowance. NAI Original Image Saver writes NovelAI's returned PNG or lossless WebP directly to ComfyUI output without re-encoding, preserving the provider metadata.
 
 <p align="center">
   <img src="docs/images/usage.png" alt="NAI usage monitor" width="720">
@@ -140,7 +140,7 @@ Restart ComfyUI after installation. `msgpack` is a required dependency and is us
 | NAI Reference Resources | Manage mutually exclusive Vibe or Precise Reference cards |
 | NAI Image Input | Own the source image, mask, strength, noise, and resolution; an empty mask stays on img2img |
 | NAI Sampler | Submit txt2img, img2img, or inpainting requests and return decoded plus original results |
-| NAI Original Image Saver | Save the original NovelAI PNG without re-encoding |
+| NAI Original Image Saver | Save the original NovelAI PNG or lossless WebP without re-encoding |
 | NAI Meta Loader | Inspect metadata and send individual or grouped values to NAI nodes |
 | NAI Meta Apply | Apply selected NovelAI metadata fields from a dropped or selected image |
 
