@@ -74,6 +74,36 @@ class _ResultAccumulator:
     characters: list[dict[str, Any]]
 
 
+def _complete_size(value: Any) -> dict[str, Any]:
+    """Return one complete width/height pair, or nothing."""
+    if not isinstance(value, dict):
+        return {}
+    if "width" not in value or "height" not in value:
+        return {}
+    return {"width": value["width"], "height": value["height"]}
+
+
+def _merged_size(*sources: Any) -> dict[str, Any]:
+    """Fill width and height independently; earlier sources win per field."""
+    result: dict[str, Any] = {}
+    for key in ("width", "height"):
+        for source in sources:
+            if isinstance(source, dict) and key in source:
+                result[key] = source[key]
+                break
+    return result
+
+
+def _candidate_parameters(candidate: WildcardCandidate) -> dict[str, Any]:
+    """Keep Comfy metadata; size follows prompt_for_nai: NAI first, Comfy fills."""
+    parameters = dict(candidate.parameters) if candidate.parameters else {}
+    nai = candidate.nai if isinstance(candidate.nai, dict) else {}
+    size = _merged_size(nai.get("parameters"), parameters)
+    if size:
+        parameters.update(size)
+    return parameters
+
+
 def copy_nai_payload(value: Any) -> dict[str, Any]:
     """Copy only the five card-controlled NovelAI sampler fields."""
     if not isinstance(value, dict):
@@ -449,8 +479,9 @@ def _candidate_content(
         accumulator.negatives.append(negative)
         accumulator.negative_keys.append(candidate.key)
     accumulator.selected_keys.append(candidate.key)
-    if candidate.parameters:
-        accumulator.parameters_list.append(dict(candidate.parameters))
+    parameters = _candidate_parameters(candidate)
+    if parameters:
+        accumulator.parameters_list.append(parameters)
     if candidate.nai:
         copied = copy_nai_payload(candidate.nai)
         if copied:
@@ -602,18 +633,16 @@ def _expand_nodes(
 
 
 def _merge_parameters(*items: dict[str, Any]) -> dict[str, Any]:
-    """Merge first-win metadata while keeping width/height from one card."""
+    """Merge first-win metadata; only a complete width/height pair claims size."""
     merged: dict[str, Any] = {}
     claimed: set[str] = set()
     size_claimed = False
     for item in items:
         if not isinstance(item, dict) or not item:
             continue
-        if not size_claimed and ("width" in item or "height" in item):
-            if "width" in item:
-                merged["width"] = item["width"]
-            if "height" in item:
-                merged["height"] = item["height"]
+        size = _complete_size(item)
+        if size and not size_claimed:
+            merged.update(size)
             size_claimed = True
         for key, value in item.items():
             if key in {"width", "height"} or key in claimed:

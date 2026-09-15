@@ -21,6 +21,7 @@ try:
         WildcardResolver,
     )
     from . import wildcard_library
+    from .core import IMAGE_SIZE_CLASSES, resolve_image_dimensions
 except ImportError:  # pragma: no cover - standalone test collection
     from domain import nai_wildcard_syntax  # type: ignore
     from domain.wildcard_syntax import (  # type: ignore
@@ -30,6 +31,7 @@ except ImportError:  # pragma: no cover - standalone test collection
         WildcardResolver,
     )
     from services import wildcard_library  # type: ignore
+    from services.core import IMAGE_SIZE_CLASSES, resolve_image_dimensions  # type: ignore
 
 
 TRACK_MODES = {"sequence", "random", "shuffle"}
@@ -540,19 +542,62 @@ def _runtime_plan(results: Iterable[ExpansionResult]) -> dict[str, Any]:
         if explicit
         else {}
     )
-    ratio_claim: dict[str, Any] = {}
     for result in result_list:
         parameters = result.parameters
-        if "width" in parameters or "height" in parameters:
-            ratio_claim = {
-                key: parameters[key]
-                for key in ("width", "height")
-                if key in parameters
-            }
-            break
-    if set(ratio_claim) == {"width", "height"}:
-        runtime["ratio_hint"] = ratio_claim
+        if "width" not in parameters or "height" not in parameters:
+            continue
+        runtime["ratio_hint"] = {
+            "width": parameters["width"],
+            "height": parameters["height"],
+        }
+        break
     return runtime
+
+
+def plan_ratio_hint(plan: Mapping[str, Any]) -> dict[str, int] | None:
+    """Return the first complete card width/height pair, if the plan has one."""
+    for source in (plan, plan.get("runtime_plan") if isinstance(plan, Mapping) else None):
+        if not isinstance(source, Mapping):
+            continue
+        hint = source.get("ratio_hint")
+        if not isinstance(hint, Mapping):
+            continue
+        try:
+            width = int(hint["width"])
+            height = int(hint["height"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if width > 0 and height > 0:
+            return {"width": width, "height": height}
+    return None
+
+
+def plan_sampling_parameters(plan: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the five card-controlled sampler fields, if the plan has any."""
+    for source in (plan, plan.get("runtime_plan") if isinstance(plan, Mapping) else None):
+        parameters = nai_wildcard_syntax.copy_nai_payload(source).get("parameters", {})
+        if parameters:
+            return parameters
+    return {}
+
+
+def resolve_plan_size(
+    plan: Mapping[str, Any],
+    *,
+    size_class: str,
+    width: int,
+    height: int,
+) -> tuple[int, int]:
+    """Keep the node budget; wildcard parameters only supply the aspect ratio."""
+    hint = plan_ratio_hint(plan)
+    if hint is None or size_class not in IMAGE_SIZE_CLASSES:
+        return int(width), int(height)
+    return resolve_image_dimensions(
+        hint["width"],
+        hint["height"],
+        scale_to_budget=True,
+        size_class=size_class,
+    )
 
 
 def _output_character(
@@ -924,17 +969,6 @@ def prepare_run(
         )
         for offset in range(count)
     ]
-    nai_settings_plans = (
-        [
-            {
-                "execution_index": plan["execution_index"],
-                **copy.deepcopy(plan["runtime_plan"]),
-            }
-            for plan in plans
-        ]
-        if clean["settings_apply_nai"]
-        else []
-    )
     run_id = uuid.uuid4().hex
     now = time.time()
     plans_by_index = {
@@ -943,6 +977,7 @@ def prepare_run(
                 "positive": plan["positive"],
                 "negative": plan["negative"],
                 "characters": plan["characters"],
+                "runtime_plan": plan["runtime_plan"],
             }
         )
         for plan in plans
@@ -955,10 +990,7 @@ def prepare_run(
             "last_access": now,
         }
         _prune_runs(now)
-    return {
-        "run_id": run_id,
-        "nai_settings_plans": nai_settings_plans,
-    }
+    return {"run_id": run_id}
 
 
 def acquire_run(run_id: str, execution_index: int) -> dict[str, Any]:

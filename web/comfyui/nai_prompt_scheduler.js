@@ -17,7 +17,6 @@ import {
 import {
   applyNaiSamplerRatioHint,
   readNaiSamplerResolution,
-  resolveConnectedNaiSampler,
   setupNaiSamplerNode,
 } from "./nai_sampler.js";
 import {
@@ -571,7 +570,7 @@ function setupSchedulerNode(node) {
   const settingsRow = document.createElement("div");
   settingsRow.className = "nai4a-settings";
   const settingsToggle = document.createElement("label");
-  settingsToggle.title = t("采样数据仅临时覆盖相连的 NAI Sampler，任务结束后恢复");
+  settingsToggle.title = t("勾选后，相连 NAI Sampler 在运行时使用卡片里的采样参数");
   const settingsCheckbox = document.createElement("input");
   settingsCheckbox.type = "checkbox";
   settingsCheckbox.checked = config.settings_apply_nai;
@@ -1479,7 +1478,6 @@ function setupSchedulerNode(node) {
     requestJson: nai4aRequestJson,
     setStartIndex,
     setUi,
-    getSampler: () => resolveConnectedNaiSampler(node),
     t,
   });
   const onUnload = () => node.__nai4aCancelBatch?.();

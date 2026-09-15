@@ -285,11 +285,6 @@ export function findConnectedNaiSamplers(schedulerNode) {
   return connectedGraphNodes(schedulerNode, "downstream").filter(isNaiSamplerNode);
 }
 
-export function resolveConnectedNaiSampler(schedulerNode) {
-  const samplers = findConnectedNaiSamplers(schedulerNode);
-  return samplers.length === 1 ? samplers[0] : null;
-}
-
 export function notifyNaiSamplerResolution(node, scope = globalThis) {
   const resolution = readNaiSamplerResolution(node);
   const detail = {
@@ -309,65 +304,21 @@ export function notifyNaiSamplerResolution(node, scope = globalThis) {
   return detail;
 }
 
-export function snapshotNaiSamplerParameters(node) {
-  if (!Array.isArray(node?.widgets)) return null;
-  const values = NAI_SAMPLER_PARAMETER_NAMES
-    .map((name) => {
-      const widget = node.widgets.find((candidate) => candidate?.name === name);
-      return widget ? { name, value: widget.value } : null;
-    })
-    .filter(Boolean);
-  return { id: node.id, values };
+function naiResolutionTier(node) {
+  const sizeClass = node?.widgets?.find((widget) => widget?.name === "size_class")?.value;
+  if (RESOLUTION_TIERS.includes(sizeClass)) return sizeClass;
+  const stored = node?.properties?.nai4a_resolution_tier;
+  return RESOLUTION_TIERS.includes(stored) ? stored : "Normal";
 }
 
-export function restoreNaiSamplerParameters(node, snapshot) {
-  if (!Array.isArray(node?.widgets) || !snapshot) return [];
-  const restored = [];
-  for (const entry of snapshot.values || []) {
-    if (!NAI_SAMPLER_PARAMETER_NAMES.includes(entry?.name)) continue;
-    const widget = node.widgets.find((candidate) => candidate?.name === entry.name);
-    if (!widget) continue;
-    writeNaiNodeWidget(node, widget, entry.value, { callback: true });
-    restored.push(entry.name);
-  }
-  node.setDirtyCanvas?.(true, true);
-  node.graph?.setDirtyCanvas?.(true, true);
-  return restored;
-}
-
-export function snapshotNaiSamplerResolution(node) {
-  if (!Array.isArray(node?.widgets)) return null;
-  const values = ["size_class", "aspect_ratio", "width", "height"]
-    .map((name) => {
-      const widget = node.widgets.find((candidate) => candidate?.name === name);
-      return widget ? { name, value: widget.value } : null;
-    })
-    .filter(Boolean);
-  return {
-    id: node.id,
-    tier: node.properties?.nai4a_resolution_tier || "Normal",
-    values,
-  };
-}
-
-export function restoreNaiSamplerResolution(node, snapshot) {
-  if (!Array.isArray(node?.widgets) || !snapshot) return [];
+function persistNaiResolutionTier(node, tier, sizeClassWidget) {
+  const resolved = RESOLUTION_TIERS.includes(tier) ? tier : "Normal";
   node.properties = node.properties || {};
-  node.properties.nai4a_resolution_tier = RESOLUTION_TIERS.includes(snapshot.tier)
-    ? snapshot.tier
-    : "Normal";
-  const restored = [];
-  for (const entry of snapshot.values || []) {
-    const widget = node.widgets.find((candidate) => candidate?.name === entry.name);
-    if (!widget) continue;
-    writeNaiNodeWidget(node, widget, entry.value, { callback: true });
-    restored.push(entry.name);
-  }
-  node.__nai4aSamplerSyncResolution?.();
-  notifyNaiSamplerResolution(node);
-  node.setDirtyCanvas?.(true, true);
-  node.graph?.setDirtyCanvas?.(true, true);
-  return restored;
+  node.properties.nai4a_resolution_tier = resolved;
+  const widget = sizeClassWidget
+    || node?.widgets?.find((item) => item?.name === "size_class");
+  writeNaiNodeWidget(node, widget, resolved);
+  return resolved;
 }
 
 /**
@@ -381,9 +332,7 @@ export function applyNaiSamplerRatioHint(node, plan) {
   const sourceHeight = Number(hint?.height);
   if (!(sourceWidth > 0) || !(sourceHeight > 0)) return null;
   const current = readNaiSamplerResolution(node);
-  const tier = RESOLUTION_TIERS.includes(node?.properties?.nai4a_resolution_tier)
-    ? node.properties.nai4a_resolution_tier
-    : "Normal";
+  const tier = naiResolutionTier(node);
   const [width, height] = naiDimensionsForTier(
     tier,
     sourceWidth,
@@ -481,12 +430,13 @@ export function setupNaiSamplerNode(node, hostApp = app) {
   hideNaiInternalWidget(sizeClassWidget);
   hideNaiInternalWidget(aspectRatioWidget);
   node.properties = node.properties || {};
-  if (!RESOLUTION_TIERS.includes(node.properties.nai4a_resolution_tier)) {
-    node.properties.nai4a_resolution_tier = RESOLUTION_TIERS.includes(initialSizeClass)
+  persistNaiResolutionTier(
+    node,
+    RESOLUTION_TIERS.includes(initialSizeClass)
       ? initialSizeClass
-      : "Normal";
-  }
-  writeNaiNodeWidget(node, sizeClassWidget, "Custom");
+      : naiResolutionTier(node),
+    sizeClassWidget,
+  );
 
   const root = document.createElement("div");
   root.className = "nai4a-resolution";
@@ -574,7 +524,6 @@ export function setupNaiSamplerNode(node, hostApp = app) {
       : nextWidth > nextHeight
         ? "Landscape"
         : "Portrait";
-    writeNaiNodeWidget(node, sizeClassWidget, "Custom");
     writeNaiNodeWidget(node, aspectRatioWidget, aspectRatio);
     const widthChanged = writeNaiNodeWidget(
       node,
@@ -600,9 +549,7 @@ export function setupNaiSamplerNode(node, hostApp = app) {
   };
 
   tierSelect.onchange = () => {
-    node.properties.nai4a_resolution_tier = RESOLUTION_TIERS.includes(tierSelect.value)
-      ? tierSelect.value
-      : "Normal";
+    persistNaiResolutionTier(node, tierSelect.value, sizeClassWidget);
     const current = readNaiSamplerResolution(node);
     setResolution(...naiDimensionsForTier(
       node.properties.nai4a_resolution_tier,
@@ -668,7 +615,7 @@ export function setupNaiSamplerNode(node, hostApp = app) {
         hideNaiInternalWidget(heightWidget);
         hideNaiInternalWidget(sizeClassWidget);
         hideNaiInternalWidget(aspectRatioWidget);
-        writeNaiNodeWidget(node, sizeClassWidget, "Custom");
+        persistNaiResolutionTier(node, naiResolutionTier(node), sizeClassWidget);
         sync();
         notifyNaiSamplerResolution(node);
       }

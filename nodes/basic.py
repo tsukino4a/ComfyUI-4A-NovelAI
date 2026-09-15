@@ -7,6 +7,7 @@ from typing import Any
 
 from PIL import Image
 
+from ..domain.nai_wildcard_syntax import NAI_PARAMETER_KEYS
 from ..services.client import NovelAIClient
 from ..services.core import (
     IMAGE_UPSCALE_SCALES,
@@ -483,6 +484,14 @@ def _character_document(value: Any) -> dict[str, Any]:
     return document
 
 
+def _sampling_overrides(value: Any) -> dict[str, Any]:
+    if value is None or value == {}:
+        return {}
+    if not isinstance(value, dict):
+        raise NovelAIError("characters.parameters 必须是对象。")
+    return {key: value[key] for key in NAI_PARAMETER_KEYS if key in value}
+
+
 def _image_source(value: Any) -> tuple[Any, Any, float, float, int | None, int | None]:
     if value is None:
         return None, None, 0.7, 0.0, None, None
@@ -576,6 +585,7 @@ class NAISamplerNode:
     ):
         selected = model_id(model)
         character_data = _character_document(characters)
+        overrides = _sampling_overrides(character_data.pop("parameters", None))
         image, mask, strength, noise, image_width, image_height = _image_source(
             image_source
         )
@@ -587,11 +597,11 @@ class NAISamplerNode:
                 "width": effective_width,
                 "height": effective_height,
                 "seed": seed,
-                "steps": steps,
-                "cfg": cfg,
-                "sampler": sampler,
-                "scheduler": scheduler,
-                "cfg_rescale": cfg_rescale,
+                "steps": overrides.get("steps", steps),
+                "cfg": overrides.get("cfg", cfg),
+                "sampler": overrides.get("sampler", sampler),
+                "scheduler": overrides.get("scheduler", scheduler),
+                "cfg_rescale": overrides.get("cfg_rescale", cfg_rescale),
                 "strength": strength,
                 "noise": noise,
                 "image_format": "webp" if save_webp else "png",

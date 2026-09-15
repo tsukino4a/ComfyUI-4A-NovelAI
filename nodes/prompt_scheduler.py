@@ -6,10 +6,10 @@ import json
 
 try:
     from ..services import scheduler
-    from ..services.core import ASPECT_RATIOS, SIZE_CLASSES, resolve_size
+    from ..services.core import ASPECT_RATIOS, SIZE_CLASSES
 except ImportError:  # pragma: no cover - standalone test collection
     from services import scheduler  # type: ignore
-    from services.core import ASPECT_RATIOS, SIZE_CLASSES, resolve_size  # type: ignore
+    from services.core import ASPECT_RATIOS, SIZE_CLASSES  # type: ignore
 
 
 class _FlexibleStringInputs(dict):
@@ -126,17 +126,23 @@ class NAIPromptScheduler:
                 seed=int(seed),
                 external_inputs=dynamic_inputs,
             )
-        resolved_width, resolved_height = resolve_size(
-            size_class,
-            aspect_ratio,
-            int(width),
-            int(height),
+        resolved_width, resolved_height = scheduler.resolve_plan_size(
+            plan,
+            size_class=str(size_class),
+            width=int(width),
+            height=int(height),
         )
+        apply_settings = scheduler.normalize_config(config_json)["settings_apply_nai"]
         characters = scheduler.character_document(
             plan["characters"],
             width=resolved_width,
             height=resolved_height,
         )
+        parameters = (
+            scheduler.plan_sampling_parameters(plan) if apply_settings else {}
+        )
+        if parameters:
+            characters["parameters"] = parameters
         return (
             plan["positive"],
             plan["negative"],

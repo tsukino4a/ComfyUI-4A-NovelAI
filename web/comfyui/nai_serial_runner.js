@@ -1,9 +1,9 @@
 /**
  * NAI Prompt Scheduler batch queue.
  *
- * Every task is serialized and added to the ComfyUI queue immediately, the
- * same way 4APM does. Per-task sampler settings are baked in before each
- * queuePrompt; ComfyUI then runs the queued jobs one by one.
+ * Every task is serialized and added to the ComfyUI queue immediately.
+ * Card sampling fields travel through the scheduler → sampler JSON, so this
+ * runner only stamps the precomputed run_id and execution index.
  */
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
@@ -12,16 +12,7 @@ import {
   nai4aRequestJson,
   writeNaiNodeWidget,
 } from "./nai_frontend_helpers.js";
-import {
-  applyNaiSamplerRatioHint,
-  applyNaiSamplerSettingsPlan,
-  findConnectedNaiSamplers,
-  resolveConnectedNaiSampler,
-  restoreNaiSamplerParameters,
-  restoreNaiSamplerResolution,
-  snapshotNaiSamplerParameters,
-  snapshotNaiSamplerResolution,
-} from "./nai_sampler.js";
+import { findConnectedNaiSamplers } from "./nai_sampler.js";
 
 export const NAI_TRACK_INPUT_PREFIX = "pm4a_track_";
 export const NAI_SCHEDULER_PREPARE_ROUTE = "/nai4a/api/scheduler/prepare";
@@ -62,13 +53,6 @@ export function readPromptId(result) {
   const raw = result?.prompt_id ?? result?.promptId;
   if (raw === null || raw === undefined) return "";
   return String(raw).trim();
-}
-
-export function settingsPlanForIndex(plans, executionIndex) {
-  const list = Array.isArray(plans) ? plans : [];
-  return list.find((entry) => (
-    Number(entry?.execution_index) === Number(executionIndex)
-  )) || {};
 }
 
 function setBatchState(node, value) {
@@ -131,15 +115,6 @@ export async function runNaiSerialBatch(payload = {}, deps = {}) {
     setUi?.({ error });
     return { status: "rejected", reason: "prepare", error, completed: 0 };
   }
-  const plans = Array.isArray(prepared.nai_settings_plans)
-    ? prepared.nai_settings_plans
-    : [];
-  const applySettings = Boolean(config.settings_apply_nai);
-  const sampler = applySettings
-    ? (payload.getSampler?.() || resolveConnectedNaiSampler(node))
-    : null;
-  const samplerBaseline = sampler ? snapshotNaiSamplerParameters(sampler) : null;
-  const resolutionBaseline = applySettings ? snapshotNaiSamplerResolution(node) : null;
 
   setBatchState(node, { runId, currentIndex: startIndex });
   setUi?.({ running: true, error: "" });
@@ -153,18 +128,6 @@ export async function runNaiSerialBatch(payload = {}, deps = {}) {
       setBatchState(node, { runId, currentIndex: executionIndex });
       writeNaiNodeWidget(node, indexWidget, executionIndex);
       writeNaiNodeWidget(node, runWidget, runId);
-
-      if (sampler && samplerBaseline) {
-        restoreNaiSamplerParameters(sampler, samplerBaseline);
-      }
-      if (resolutionBaseline) {
-        restoreNaiSamplerResolution(node, resolutionBaseline);
-      }
-      const plan = settingsPlanForIndex(plans, executionIndex);
-      if (sampler) {
-        applyNaiSamplerSettingsPlan(sampler, plan);
-      }
-      if (applySettings) applyNaiSamplerRatioHint(node, plan);
 
       let prompt;
       try {
@@ -189,12 +152,6 @@ export async function runNaiSerialBatch(payload = {}, deps = {}) {
     setUi?.({ error: "" });
     return { status: "ok", completed };
   } finally {
-    if (sampler && samplerBaseline) {
-      restoreNaiSamplerParameters(sampler, samplerBaseline);
-    }
-    if (resolutionBaseline) {
-      restoreNaiSamplerResolution(node, resolutionBaseline);
-    }
     setBatchState(node, null);
     writeNaiNodeWidget(node, indexWidget, config.start_index ?? startIndex);
     writeNaiNodeWidget(node, runWidget, "");
@@ -227,7 +184,6 @@ export function attachNaiSerialBatchHook(node, host = {}) {
           setStartIndex: host.setStartIndex,
           setUi: host.setUi,
           requestJson: host.requestJson,
-          getSampler: host.getSampler,
           t,
           ...payload,
           isCancelled: () => session.cancelled,

@@ -60,7 +60,7 @@ const EN = Object.freeze({
   "高度": "Height",
   "当前比例": "Current",
   "自动应用采样数据": "Automatically apply sampling data",
-  "采样数据仅临时覆盖相连的 NAI Sampler，任务结束后恢复": "Sampling data temporarily overrides the connected NAI Sampler and is restored afterwards",
+  "勾选后，相连 NAI Sampler 在运行时使用卡片里的采样参数": "When enabled, the connected NAI Sampler uses sampling fields from the selected card",
   "连接动态栏目输入时不能使用 NAI 批量运行（后端预计算不支持）": "Batch mode cannot run while dynamic track inputs are connected",
   "本轮 NAI 提示词快照已失效，请重新准备批量运行": "The prepared NAI prompt snapshot is invalid; prepare the batch again",
   "工作流执行失败": "Workflow execution failed",

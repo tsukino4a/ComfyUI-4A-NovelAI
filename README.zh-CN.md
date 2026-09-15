@@ -8,9 +8,9 @@
 
 面向 ComfyUI 的独立 NovelAI 生图插件，仅支持 NovelAI Diffusion V4.5 及之后的模型。提供 NAI 原生提示词调度、多角色提示词、文生图 / 图生图 / 局部重绘、Vibe 与精准参考、元数据复用、账户额度监控，以及不重新编码的 NovelAI 原始 PNG / 无损 WebP 保存。
 
-**当前版本：1.1.0** — 可请求 NovelAI 返回无损 WebP，并修复批量种子刷新和 WebP 元数据读取。
+**当前版本：1.1.1** — 修复卡片采样参数靠临时覆盖采样器控件来应用，以及不使用卡片宽高参数的 bug。
 
-**1.0.3** — 缓存 Wildcard 叶子数量，大文件夹 `__key__` 在第一次统计后展开不再全库重扫。
+**1.1.0** — 可请求 NovelAI 返回无损 WebP，并修复批量种子刷新和 WebP 元数据读取。
 
 > 本项目是非官方社区扩展，与 NovelAI 官方无隶属关系。生成、Vibe 编码与参考功能可能按 NovelAI 账户及当前 API 规则消耗 Anlas；请使用自己的 Persistent API Token。
 
@@ -48,7 +48,7 @@
 
 当 [4A Prompt Manager](https://github.com/tsukino4a/ComfyUI-4A-Prompt-Manager) 与本插件并列安装时，NAI 提示词调度器会通过只读联动访问它的文件夹 TXT / JSON 卡片库与卡片原生 `nai` 字段。栏目可贴 `__文件夹__` / `__路径/文件__`，并按随机或顺序切换提示词：顺序模式可先统计叶子数量，再一次性入队整批任务。这里只支持最基础的 `__wildcard__` 写法；花括号不会被当作随机选项，因为它在 NovelAI 提示词中本身具有独立含义。
 
-通配符选择种子与 NAI 采样器的生图种子相互独立。调度器批量过程中可临时应用 NAI 卡片中的稀疏采样设置，并在任务完成后恢复；4APM 也可以把原生 NAI 提示词、角色卡片和受支持的元数据字段发送到独立 NAI 节点。未安装 4APM 时，`__wildcard__` 不会展开，批量只会重复当前固定提示词，其余生图节点仍可正常使用。
+通配符选择种子与 NAI 采样器的生图种子相互独立。勾选自动应用采样数据后，相连 NAI 采样器会在运行时使用所选卡片里的稀疏采样参数。4APM 也可以把原生 NAI 提示词、角色卡片和受支持的元数据字段发送到独立 NAI 节点。未安装 4APM 时，`__wildcard__` 不会展开，批量只会重复当前固定提示词，其余生图节点仍可正常使用。
 
 <p align="center">
   <img src="docs/images/wildcards.png" alt="4A Prompt Manager Wildcard 联动" width="860">
