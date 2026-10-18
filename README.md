@@ -8,9 +8,9 @@ Chinese video guide (Bilibili): https://www.bilibili.com/video/BV1Cz4968EVi
 
 A standalone NovelAI image-generation plugin for ComfyUI, supporting NovelAI Diffusion V4.5 and later only. It provides native NAI prompt scheduling, multi-character prompting, text-to-image / image-to-image / inpainting, Vibe and Precise Reference resources, metadata reuse, account usage monitoring, and byte-for-byte saving of NovelAI's original PNG or lossless WebP output.
 
-**Current release: 1.1.2** — 4APM sends and the metadata tools now reach every NAI node in the workflow without target selection; Wildcard expansion converts Comfy prompts with 4APM's weight converter.
+**Current release: 1.1.3** — non-NAI images without 4APM or A1111 metadata can have their positive and negative prompts read from ComfyUI's native metadata; supports the newer ComfyUI assets panel, so images dragged from output subfolders load correctly.
 
-**1.1.1** — fix card sampling settings being applied by temporarily overriding the Sampler, and not using the card's width and height.
+**1.1.2** — 4APM sends and the metadata tools now reach every NAI node in the workflow without target selection; Wildcard expansion converts Comfy prompts with 4APM's weight converter.
 
 > This is an unofficial community extension and is not affiliated with NovelAI. Generation, Vibe encoding, and reference features may consume Anlas according to your NovelAI account and the active API rules. Use your own Persistent API Token.
 
@@ -84,7 +84,7 @@ Image Vibes reuse matching local encodings when available. A missing encoding is
 
 NAI Meta Loader reproduces the 4APM metadata-card layout for NovelAI images: model, generation settings, positive and negative prompts, and one card per character. Individual actions can send a model, settings, prompt, or appended character; the combined prompt action replaces the complete prompt and character set. Both the Loader and Meta Apply send to every matching NAI node in the workflow, so no target needs to be selected.
 
-NAI Meta Apply accepts original NovelAI images and independently toggles positive prompt, negative prompt, characters, character append mode, model and generation settings, and seed. Applying model and generation settings intentionally does not overwrite resolution. Applying only the positive prompt preserves the Scheduler's character, action, and scene fields. Non-NAI images can still be inspected for positive / negative text, but their models and generation settings are not interpreted as NovelAI settings.
+NAI Meta Apply accepts original NovelAI images and independently toggles positive prompt, negative prompt, characters, character append mode, model and generation settings, and seed. Applying model and generation settings intentionally does not overwrite resolution. Applying only the positive prompt preserves the Scheduler's character, action, and scene fields. Non-NAI images can still be inspected for positive / negative text (read from 4APM, A1111, or ComfyUI native metadata, in that order), but their models and generation settings are not interpreted as NovelAI settings.
 
 <p align="center">
   <img src="docs/images/metadata.png" alt="NAI metadata tools" width="900">

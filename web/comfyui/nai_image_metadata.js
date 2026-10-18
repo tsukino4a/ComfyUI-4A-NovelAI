@@ -61,22 +61,39 @@ function metadataStrings(metadata, keys) {
   return values;
 }
 
-function looksLikeComfyGraph(value) {
-  const parsed = parseJson(value);
-  if (!parsed || Array.isArray(parsed)) return false;
-  if (Array.isArray(parsed.nodes) && Array.isArray(parsed.links)) return true;
-  return Object.values(parsed).some((entry) => (
+/** WebP saves keep the graphs in EXIF strings as "prompt:{...}" / "workflow:{...}". */
+function comfyGraphText(value) {
+  return typeof value === "string" ? value.replace(/^\s*(?:prompt|workflow):/, "").trim() : value;
+}
+
+function comfyGraphJson(value) {
+  return parseJson(comfyGraphText(value));
+}
+
+function isComfyWorkflow(parsed) {
+  return Array.isArray(parsed?.nodes) && Array.isArray(parsed.links);
+}
+
+function isComfyApiGraph(parsed) {
+  return Boolean(parsed) && !Array.isArray(parsed) && Object.values(parsed).some((entry) => (
     entry && typeof entry === "object" && typeof entry.class_type === "string"
   ));
 }
 
+function looksLikeComfyGraph(value) {
+  const parsed = comfyGraphJson(value);
+  return isComfyWorkflow(parsed) || isComfyApiGraph(parsed);
+}
+
+/** The raw view keeps ComfyUI's executed API graph as "prompt" but drops the UI canvas graph. */
 export function sanitizeNaiRawMetadata(metadata) {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return {};
   const result = {};
   for (const [key, value] of Object.entries(metadata)) {
-    const lower = key.toLowerCase();
-    if (lower === "workflow" || lower === "prompt" || looksLikeComfyGraph(value)) continue;
-    result[key] = value;
+    const parsed = comfyGraphJson(value);
+    if (key.toLowerCase() === "workflow" || isComfyWorkflow(parsed)) continue;
+    if (isComfyApiGraph(parsed)) result.prompt = comfyGraphText(value);
+    else result[key] = value;
   }
   return result;
 }
@@ -254,6 +271,93 @@ function findText(value, keys, depth = 0, seen = new Set()) {
   return "";
 }
 
+const COMFY_TEXT_INPUTS = ["text", "text_g", "text_l", "t5xxl", "clip_l", "prompt", "string", "value"];
+
+function comfyPromptGraph(metadata) {
+  const candidates = [
+    metadataValue(metadata, "prompt"),
+    ...Object.values(metadata || {}).filter((value) => (
+      typeof value === "string" && value.startsWith("prompt:")
+    )),
+  ];
+  for (const candidate of candidates) {
+    const graph = comfyGraphJson(candidate);
+    if (isComfyApiGraph(graph)) return graph;
+  }
+  return null;
+}
+
+function comfyUpstream(graph, value) {
+  const linked = Array.isArray(value) && value.length === 2 && Number.isInteger(value[1]);
+  return linked ? graph[String(value[0])] || null : null;
+}
+
+/** The node that consumes conditioning closest to the saved image wins (last pass). */
+function comfyConditioningHolder(graph) {
+  const consumed = new Set();
+  for (const node of Object.values(graph)) {
+    for (const value of Object.values(node?.inputs || {})) {
+      if (comfyUpstream(graph, value)) consumed.add(String(value[0]));
+    }
+  }
+  const queue = Object.keys(graph).filter((id) => !consumed.has(id));
+  const seen = new Set(queue);
+  while (queue.length) {
+    const inputs = graph[queue.shift()]?.inputs || {};
+    if (comfyUpstream(graph, inputs.positive)) return inputs;
+    const guider = comfyUpstream(graph, inputs.guider);
+    if (guider) return guider.inputs || {};
+    for (const value of Object.values(inputs)) {
+      if (!comfyUpstream(graph, value) || seen.has(String(value[0]))) continue;
+      seen.add(String(value[0]));
+      queue.push(String(value[0]));
+    }
+  }
+  return null;
+}
+
+function comfyString(graph, value, seen = new Set()) {
+  if (typeof value === "string") return value.trim();
+  const node = comfyUpstream(graph, value);
+  if (!node || seen.has(node)) return "";
+  seen.add(node);
+  for (const key of COMFY_TEXT_INPUTS) {
+    const text = comfyString(graph, node.inputs?.[key], seen);
+    if (text) return text;
+  }
+  return "";
+}
+
+function comfyConditioningText(graph, value, role, seen = new Set()) {
+  const node = comfyUpstream(graph, value);
+  if (!node || seen.has(node)) return [];
+  seen.add(node);
+  const inputs = node.inputs || {};
+  // Encoders such as TextEncodeQwenImage21 output both conditionings from one node.
+  if (role === "negative" && inputs.negative_prompt !== undefined) {
+    return [comfyString(graph, inputs.negative_prompt)].filter(Boolean);
+  }
+  const texts = COMFY_TEXT_INPUTS.map((key) => comfyString(graph, inputs[key])).filter(Boolean);
+  if (texts.length) return texts;
+  const next = comfyUpstream(graph, inputs[role])
+    ? [inputs[role]]
+    : Object.entries(inputs)
+      .filter(([key, entry]) => key.startsWith("conditioning") && comfyUpstream(graph, entry))
+      .map(([, entry]) => entry);
+  return next.flatMap((entry) => comfyConditioningText(graph, entry, role, seen));
+}
+
+/** Prompt text from ComfyUI's own "prompt" metadata (the executed API graph). */
+function parseComfyPrompt(metadata) {
+  const graph = comfyPromptGraph(metadata);
+  const inputs = graph && comfyConditioningHolder(graph);
+  if (!inputs) return null;
+  const text = (role) => [...new Set(comfyConditioningText(graph, inputs[role], role))].join("\n");
+  const prompt = text("positive") || text("conditioning");
+  const uc = text("negative");
+  return prompt || uc ? { prompt, uc } : null;
+}
+
 export function parsePromptOnlyMetadata(metadata) {
   for (const raw of metadataStrings(metadata, [
     "pm4a_prompt_json", "Comment", "UserComment", "parameters",
@@ -265,6 +369,8 @@ export function parsePromptOnlyMetadata(metadata) {
   if (a1111?.prompt || a1111?.uc) {
     return { source_type: "generic", source_label: "A1111", ...a1111 };
   }
+  const comfy = parseComfyPrompt(metadata);
+  if (comfy) return { source_type: "generic", source_label: "ComfyUI", ...comfy };
   const prompt = findText(metadata, [
     "positive", "description", "imagedescription", "caption", "base_caption", "text",
   ]);
