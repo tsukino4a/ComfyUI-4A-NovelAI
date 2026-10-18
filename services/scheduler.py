@@ -374,8 +374,12 @@ def _cycle_references_and_companions(
             for candidate in resolver.resolve(key):
                 marker = wildcard_library.normalize_key(candidate.key) or key
                 next_stack = stack + (marker,)
-                visit(nai_wildcard_syntax.prompt_for_nai(candidate), next_stack, depth + 1)
-                negative = nai_wildcard_syntax.negative_for_nai(candidate)
+                visit(
+                    nai_wildcard_syntax.prompt_for_nai(candidate, resolver),
+                    next_stack,
+                    depth + 1,
+                )
+                negative = nai_wildcard_syntax.negative_for_nai(candidate, resolver)
                 if negative:
                     companions.append(negative)
                     visit(negative, next_stack, depth + 1)

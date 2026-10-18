@@ -26,6 +26,12 @@ import {
 
 export const NAI_SCHEDULER_NODE_CLASS = "NAI Prompt Scheduler (4A Prompt Manager)";
 
+const requestJson = (path, body) => nai4aRequestJson(
+  path,
+  body,
+  (url, init) => api.fetchApi(url, init),
+);
+
 const INTERNAL_INPUT_NAMES = new Set(["config_json", "execution_index", "run_id"]);
 const INTERNAL_WIDGET_NAMES = new Set(INTERNAL_INPUT_NAMES);
 const BASE_SLOTS = new Set(["quality", "character", "action", "scene", "negative"]);
@@ -437,23 +443,11 @@ function schedulerNodes() {
   return results;
 }
 
-function selectedSchedulerNodes(payload) {
+function schedulerEventTargets(payload) {
   const all = schedulerNodes();
-  if (Array.isArray(payload?.node_ids) && payload.node_ids.length) {
-    const ids = new Set(payload.node_ids.map((entry) => String(entry?.node_id ?? entry)));
-    return all.filter((node) => ids.has(String(node.id)));
-  }
-  const source = app.canvas?.selected_nodes;
-  const selected = (source instanceof Map ? [...source.values()] : Object.values(source || {}))
-    .filter((node) => (
-      node?.comfyClass === NAI_SCHEDULER_NODE_CLASS
-      || node?.type === NAI_SCHEDULER_NODE_CLASS
-    ));
-  if (selected.length) return selected;
-  if (all.length === 1) return all;
-  return all.length
-    ? [all.reduce((left, right) => Number(left.id) >= Number(right.id) ? left : right)]
-    : [];
+  if (!Array.isArray(payload?.node_ids) || !payload.node_ids.length) return all;
+  const ids = new Set(payload.node_ids.map((entry) => String(entry?.node_id ?? entry)));
+  return all.filter((node) => ids.has(String(node.id)));
 }
 
 export function isNaiSchedulerEventPayload(payload) {
@@ -1456,7 +1450,7 @@ function setupSchedulerNode(node) {
     if (!naiSchedulerHasEligibleSequence(config)) return;
     countButton.disabled = true;
     try {
-      const data = await nai4aRequestJson("/nai4a/api/scheduler/counts", { config });
+      const data = await requestJson("/nai4a/api/scheduler/counts", { config });
       const maximum = Number(data.maximum || 0);
       if (maximum < 1) throw new Error(t("没有找到可循环的 NAI 文件夹通配符"));
       config.task_count = maximum;
@@ -1475,7 +1469,7 @@ function setupSchedulerNode(node) {
     persist();
   };
   attachNaiSerialBatchHook(node, {
-    requestJson: nai4aRequestJson,
+    requestJson,
     setStartIndex,
     setUi,
     t,
@@ -1626,7 +1620,7 @@ app.registerExtension({
       const slot = String(payload.slot || payload.widget_name || "");
       if (!BASE_SLOTS.has(slot) || typeof payload.value !== "string") return;
       const mode = payload.mode === "replace" ? "replace" : "append";
-      for (const node of selectedSchedulerNodes(payload)) {
+      for (const node of schedulerEventTargets(payload)) {
         node.__nai4aSchedulerReceiveSlot?.call(node, slot, payload.value, mode);
       }
     });
@@ -1634,7 +1628,7 @@ app.registerExtension({
       const payload = event?.detail || {};
       if (!isNaiSchedulerEventPayload(payload)) return;
       if (payload.resolution_mode !== "ratio") return;
-      for (const node of selectedSchedulerNodes(payload)) {
+      for (const node of schedulerEventTargets(payload)) {
         applyNaiSamplerRatioHint(node, payload);
       }
     });

@@ -2,7 +2,6 @@
  * Small, dependency-free helpers shared by the NovelAI frontend extensions.
  */
 
-export const NAI4A_SAMPLER_RESOLUTION_EVENT = "nai4a_sampler_resolution_changed";
 export const NAI4A_INTERNAL_INPUT_TYPE = "NAI4A_INTERNAL";
 
 const EN = Object.freeze({
@@ -71,9 +70,6 @@ const EN = Object.freeze({
   "复制全部": "Copy all",
   "复制{title}": "Copy {title}",
   "已复制{title}": "Copied {title}",
-  "选择 NAI 调度器": "Select NAI Scheduler",
-  "选择 NAI 模型加载器": "Select NAI Model Loader",
-  "选择 NAI 采样器": "Select NAI Sampler",
   "拖入图片读取元数据": "Drop an image to read metadata",
   "查看完整元数据": "View full metadata",
   "将含元数据的图片拖入此节点": "Drop an image with metadata onto this node",
@@ -127,11 +123,8 @@ const EN = Object.freeze({
   "NAI 采样器没有 Seed 组件": "The NAI Sampler has no seed widget",
   "NAI 提示词调度器尚未准备好": "The NAI Prompt Scheduler is not ready",
   "工作流中没有 NAI 提示词调度器": "No NAI Prompt Scheduler was found in the workflow",
-  "工作流中有多个 NAI 提示词调度器，请先选择目标": "Multiple NAI Prompt Schedulers were found; select a target first",
   "工作流中没有 NAI 采样器": "No NAI Sampler was found in the workflow",
-  "工作流中有多个 NAI 采样器，请先选择目标": "Multiple NAI Samplers were found; select a target first",
   "工作流中没有 NAI 模型加载器": "No NAI Model Loader was found in the workflow",
-  "工作流中有多个 NAI 模型加载器，请先选择目标": "Multiple NAI Model Loaders were found; select a target first",
   "未知": "Unknown",
   "Anlas {total}（订阅 {included} + 购买 {paid}）": "Anlas {total} (Subscription {included} + Purchased {paid})",
   "，约 {remaining} 张": ", approx. {remaining} images",

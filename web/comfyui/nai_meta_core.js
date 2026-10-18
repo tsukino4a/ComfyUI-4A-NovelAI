@@ -2,7 +2,6 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { getPngMetadata, getWebpMetadata } from "../../scripts/pnginfo.js";
 import {
-  connectedGraphNodes,
   graphNodes,
   naiNodeClass,
   writeNaiNodeWidget,
@@ -22,9 +21,6 @@ import {
 } from "./nai_image_metadata.js";
 
 export const NAI_MODEL_NODE_CLASS = "NovelAI4AModel";
-export const META_SCHEDULER_PROPERTY = "nai4a_meta_scheduler_id";
-export const META_SAMPLER_PROPERTY = "nai4a_meta_sampler_id";
-export const META_MODEL_PROPERTY = "nai4a_meta_model_id";
 
 function isClass(node, nodeClass) {
   return naiNodeClass(node) === nodeClass;
@@ -42,59 +38,10 @@ export function naiModelNodes(graph) {
   return graphNodes(graph).filter((node) => isClass(node, NAI_MODEL_NODE_CLASS));
 }
 
-export function naiTargetLabel(node) {
-  return node?.title || `${naiNodeClass(node)} #${node?.id}`;
-}
-
-function selectNode(nodes, id, label, required = true) {
-  const requested = String(id || "");
-  const selected = requested
-    ? nodes.find((node) => String(node?.id) === requested)
-    : (nodes.length === 1 ? nodes[0] : null);
-  if (selected || !required) return selected;
-  if (!nodes.length) throw new Error(`工作流中没有${label}`);
-  throw new Error(`工作流中有多个${label}，请先选择目标`);
-}
-
-function graphLink(graph, id) {
-  const links = graph?.links;
-  const link = links instanceof Map ? links.get(id) : links?.[id];
-  if (Array.isArray(link)) {
-    return { origin_id: link[1], origin_slot: link[2], target_id: link[3], target_slot: link[4] };
-  }
-  return link || null;
-}
-
-function graphNode(graph, id) {
-  return graph?.getNodeById?.(id)
-    || graphNodes(graph).find((node) => String(node?.id) === String(id))
-    || null;
-}
-
-function inputOrigin(node, name) {
-  const input = node?.inputs?.find((entry) => entry?.name === name);
-  if (input?.link === null || input?.link === undefined) return null;
-  return graphNode(node.graph, graphLink(node.graph, input.link)?.origin_id);
-}
-
-function connectedSampler(scheduler) {
-  const nodes = connectedGraphNodes(scheduler, "downstream")
-    .filter((node) => isClass(node, NAI_SAMPLER_NODE_CLASS));
-  return nodes.length === 1 ? nodes[0] : null;
-}
-
-function connectedScheduler(sampler) {
-  const nodes = connectedGraphNodes(sampler, "upstream")
-    .filter((node) => isClass(node, NAI_SCHEDULER_NODE_CLASS));
-  return nodes.length === 1 ? nodes[0] : null;
-}
-
-function connectedModel(sampler) {
-  const origin = inputOrigin(sampler, "model");
-  if (isClass(origin, NAI_MODEL_NODE_CLASS)) return origin;
-  const nodes = connectedGraphNodes(sampler, "upstream")
-    .filter((node) => isClass(node, NAI_MODEL_NODE_CLASS));
-  return nodes.length === 1 ? nodes[0] : null;
+/** Every NAI node of a kind receives metadata; there is no per-node targeting. */
+function allTargets(nodes, label, required) {
+  if (required && !nodes.length) throw new Error(`工作流中没有${label}`);
+  return nodes;
 }
 
 function imageDimensions(file) {
@@ -150,26 +97,22 @@ export async function readNaiMetadataSnapshot(file, { requireNovelAI = false } =
   return { document, promptJson: JSON.stringify(document) };
 }
 
-function schedulerTarget(host, selection, required = true) {
-  const graph = host?.graph || app.graph;
-  const id = selection.scheduler_id ?? host?.properties?.[META_SCHEDULER_PROPERTY];
-  return selectNode(naiSchedulerNodes(graph), id, " NAI 提示词调度器", required);
+function schedulerTargets(host, required = true) {
+  return allTargets(naiSchedulerNodes(host?.graph || app.graph), " NAI 提示词调度器", required);
 }
 
-function samplerTarget(host, selection, scheduler, required = true) {
-  const graph = host?.graph || app.graph;
-  const id = selection.sampler_id ?? host?.properties?.[META_SAMPLER_PROPERTY];
-  if (id) return selectNode(naiSamplerNodes(graph), id, " NAI 采样器", required);
-  return connectedSampler(scheduler)
-    || selectNode(naiSamplerNodes(graph), "", " NAI 采样器", required);
+function samplerTargets(host, required = true) {
+  return allTargets(naiSamplerNodes(host?.graph || app.graph), " NAI 采样器", required);
 }
 
-function modelTarget(host, selection, sampler, required = true) {
-  const graph = host?.graph || app.graph;
-  const id = selection.model_id ?? host?.properties?.[META_MODEL_PROPERTY];
-  if (id) return selectNode(naiModelNodes(graph), id, " NAI 模型加载器", required);
-  return connectedModel(sampler)
-    || selectNode(naiModelNodes(graph), "", " NAI 模型加载器", required);
+function modelTargets(host, required = true) {
+  return allTargets(naiModelNodes(host?.graph || app.graph), " NAI 模型加载器", required);
+}
+
+function sendToSchedulers(schedulers, receive) {
+  for (const scheduler of schedulers) {
+    if (!receive(scheduler)) throw new Error("NAI 提示词调度器尚未准备好");
+  }
 }
 
 function samplingParameters(parameters) {
@@ -180,103 +123,92 @@ function samplingParameters(parameters) {
   return result;
 }
 
-export function resolveNaiMetadataTargets(host, document, selection = {}) {
-  const needsScheduler = Boolean(
-    (selection.prompt && typeof document?.prompt === "string")
-    || (selection.uc && typeof document?.uc === "string")
-    || (selection.characters && Array.isArray(document?.characters))
-  );
-  let scheduler = schedulerTarget(host, selection, needsScheduler);
-  const parameters = document?.parameters || {};
-  const needsSampler = Boolean(
-    (selection.settings && Object.keys(samplingParameters(parameters)).length)
-    || (selection.seed && document?.seed !== null && document?.seed !== undefined)
-  );
-  let sampler = samplerTarget(host, selection, scheduler, needsSampler);
-  if (!scheduler && sampler) scheduler = connectedScheduler(sampler);
-  if (!sampler && scheduler) sampler = connectedSampler(scheduler);
-  const needsModel = Boolean(selection.settings && document?.model?.label);
-  const model = modelTarget(host, selection, sampler, needsModel);
-  return { scheduler, sampler, model };
-}
-
 export function applyNaiMetadata(host, document, selection = {}) {
   if (!document || typeof document !== "object") throw new Error("元数据内容无效");
   if (selection.require_novelai && document.source_type !== "novelai") {
     throw new Error("仅支持 NovelAI 原图元数据");
   }
-  const targets = resolveNaiMetadataTargets(host, document, selection);
+  const parameters = samplingParameters(document.parameters || {});
+  const hasSeed = document.seed !== null && document.seed !== undefined;
+  const wantsModel = Boolean(selection.settings && document.model?.label);
+  const wantsParameters = Boolean(selection.settings && Object.keys(parameters).length);
+  const wantsSeed = Boolean(selection.seed && hasSeed);
+  const wantsPrompt = Boolean(selection.prompt && typeof document.prompt === "string");
+  const wantsUc = Boolean(selection.uc && typeof document.uc === "string");
+  const wantsCharacters = Boolean(selection.characters && Array.isArray(document.characters));
+  const models = modelTargets(host, wantsModel);
+  const samplers = samplerTargets(host, wantsParameters || wantsSeed);
+  const schedulers = schedulerTargets(host, wantsPrompt || wantsUc || wantsCharacters);
   const applied = [];
-  if (selection.settings && document.model?.label) {
-    const widget = targets.model?.widgets?.find((entry) => entry?.name === "model");
-    if (!widget) throw new Error("NAI 模型加载器尚未准备好");
-    writeNaiNodeWidget(targets.model, widget, document.model.label, { callback: true });
+  if (wantsModel) {
+    for (const model of models) {
+      const widget = model.widgets?.find((entry) => entry?.name === "model");
+      if (!widget) throw new Error("NAI 模型加载器尚未准备好");
+      writeNaiNodeWidget(model, widget, document.model.label, { callback: true });
+    }
     applied.push("模型");
   }
-  if (selection.settings) {
-    const parameters = samplingParameters(document.parameters || {});
-    if (Object.keys(parameters).length) {
-      const result = applyNaiSamplerSettingsPlan(targets.sampler, { parameters });
-      if (result.updated.length) applied.push("生成参数");
-    }
+  if (wantsParameters) {
+    const updated = samplers.some(
+      (sampler) => applyNaiSamplerSettingsPlan(sampler, { parameters }).updated.length,
+    );
+    if (updated) applied.push("生成参数");
   }
-  if (selection.seed && document.seed !== null && document.seed !== undefined) {
-    const widget = targets.sampler?.widgets?.find((entry) => entry?.name === "seed");
-    if (!widget) throw new Error("NAI 采样器没有 Seed 组件");
-    writeNaiNodeWidget(targets.sampler, widget, document.seed, { callback: true });
+  if (wantsSeed) {
+    for (const sampler of samplers) {
+      const widget = sampler.widgets?.find((entry) => entry?.name === "seed");
+      if (!widget) throw new Error("NAI 采样器没有 Seed 组件");
+      writeNaiNodeWidget(sampler, widget, document.seed, { callback: true });
+    }
     applied.push("种子");
   }
-  if (selection.prompt && typeof document.prompt === "string") {
-    if (!targets.scheduler?.__nai4aSchedulerReceiveQuality?.(document.prompt, "replace")) {
-      throw new Error("NAI 提示词调度器尚未准备好");
-    }
+  if (wantsPrompt) {
+    sendToSchedulers(schedulers, (scheduler) => (
+      scheduler.__nai4aSchedulerReceiveQuality?.(document.prompt, "replace")
+    ));
     applied.push("正面提示词");
   }
-  if (selection.uc && typeof document.uc === "string") {
-    if (!targets.scheduler?.__nai4aSchedulerReceiveSlot?.("negative", document.uc, "replace")) {
-      throw new Error("NAI 提示词调度器尚未准备好");
-    }
+  if (wantsUc) {
+    sendToSchedulers(schedulers, (scheduler) => (
+      scheduler.__nai4aSchedulerReceiveSlot?.("negative", document.uc, "replace")
+    ));
     applied.push("负面提示词");
   }
-  if (selection.characters && Array.isArray(document.characters)) {
+  if (wantsCharacters) {
     const mode = selection.append_characters ? "append" : "replace";
-    if (!targets.scheduler?.__nai4aSchedulerReceiveCharacters?.(document.characters, mode)) {
-      throw new Error("NAI 提示词调度器尚未准备好");
-    }
+    sendToSchedulers(schedulers, (scheduler) => (
+      scheduler.__nai4aSchedulerReceiveCharacters?.(document.characters, mode)
+    ));
     applied.push(selection.append_characters ? "追加角色" : "角色");
   }
   host?.graph?.change?.();
-  return { applied, targets };
+  return { applied };
 }
 
-export function sendAllNaiPrompts(host, document, selection = {}) {
-  const scheduler = schedulerTarget(host, selection, true);
+export function sendAllNaiPrompts(host, document) {
+  const schedulers = schedulerTargets(host);
   if (document?.source_type === "novelai") {
-    const positive = scheduler.__nai4aSchedulerReceiveSlot?.(
-      "quality", String(document.prompt || ""), "replace",
-    );
-    const negative = scheduler.__nai4aSchedulerReceiveSlot?.(
-      "negative", String(document.uc || ""), "replace",
-    );
-    const characters = scheduler.__nai4aSchedulerReceiveCharacters?.(
-      Array.isArray(document.characters) ? document.characters : [], "replace",
-    );
-    if (!positive || !negative || !characters) {
-      throw new Error("NAI 提示词调度器尚未准备好");
-    }
+    const characters = Array.isArray(document.characters) ? document.characters : [];
+    sendToSchedulers(schedulers, (scheduler) => (
+      scheduler.__nai4aSchedulerReceiveSlot?.("quality", String(document.prompt || ""), "replace")
+      && scheduler.__nai4aSchedulerReceiveSlot?.("negative", String(document.uc || ""), "replace")
+      && scheduler.__nai4aSchedulerReceiveCharacters?.(characters, "replace")
+    ));
     return "已发送全部提示词和角色";
   }
-  if (!scheduler.__nai4aSchedulerReceiveSlot?.("action", String(document?.prompt || ""), "replace")) {
-    throw new Error("NAI 提示词调度器尚未准备好");
-  }
-  scheduler.__nai4aSchedulerReceiveSlot?.("negative", String(document?.uc || ""), "replace");
+  sendToSchedulers(schedulers, (scheduler) => {
+    if (!scheduler.__nai4aSchedulerReceiveSlot?.("action", String(document?.prompt || ""), "replace")) {
+      return false;
+    }
+    scheduler.__nai4aSchedulerReceiveSlot?.("negative", String(document?.uc || ""), "replace");
+    return true;
+  });
   return "已发送正面和负面提示词";
 }
 
-export function sendNaiMetadataCharacter(host, character, index, selection = {}) {
-  const scheduler = schedulerTarget(host, selection, true);
-  if (!scheduler.__nai4aSchedulerReceiveCharacters?.([character], "append")) {
-    throw new Error("NAI 提示词调度器尚未准备好");
-  }
+export function sendNaiMetadataCharacter(host, character, index) {
+  sendToSchedulers(schedulerTargets(host), (scheduler) => (
+    scheduler.__nai4aSchedulerReceiveCharacters?.([character], "append")
+  ));
   return `已追加角色 ${Number(index) + 1}`;
 }

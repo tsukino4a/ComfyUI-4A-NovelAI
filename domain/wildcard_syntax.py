@@ -42,6 +42,10 @@ class ExpansionContext:
 class WildcardResolver(Protocol):
     def resolve(self, key: str) -> Sequence[WildcardCandidate]: ...
 
+    def to_nai(self, text: str) -> str:
+        """Convert library text written with Comfy/Anima weights to NAI syntax."""
+        ...
+
 
 class WildcardSyntaxError(ValueError):
     """Wildcard source text is malformed."""

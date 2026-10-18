@@ -1,7 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import {
-  NAI4A_SAMPLER_RESOLUTION_EVENT,
   connectedGraphNodes,
   createNaiTranslator,
   hideNaiInternalWidget,
@@ -179,18 +178,11 @@ function allNaiSamplerNodes() {
   return results;
 }
 
-export function selectedNaiSamplerNodes(payload) {
+export function naiSamplerEventTargets(payload) {
   const all = allNaiSamplerNodes();
-  if (Array.isArray(payload?.node_ids) && payload.node_ids.length) {
-    const ids = new Set(payload.node_ids.map((entry) => String(entry?.node_id ?? entry)));
-    return all.filter((node) => ids.has(String(node.id)));
-  }
-  const source = app.canvas?.selected_nodes;
-  const selected = (source instanceof Map ? [...source.values()] : Object.values(source || {}))
-    .filter(isNaiSamplerNode);
-  if (selected.length) return selected;
-  if (all.length === 1) return all;
-  return [];
+  if (!Array.isArray(payload?.node_ids) || !payload.node_ids.length) return all;
+  const ids = new Set(payload.node_ids.map((entry) => String(entry?.node_id ?? entry)));
+  return all.filter((node) => ids.has(String(node.id)));
 }
 
 export function isNaiSamplerSettingsEvent(payload) {
@@ -285,25 +277,6 @@ export function findConnectedNaiSamplers(schedulerNode) {
   return connectedGraphNodes(schedulerNode, "downstream").filter(isNaiSamplerNode);
 }
 
-export function notifyNaiSamplerResolution(node, scope = globalThis) {
-  const resolution = readNaiSamplerResolution(node);
-  const detail = {
-    sampler_id: node?.id,
-    width: resolution.width,
-    height: resolution.height,
-  };
-  for (const candidate of connectedGraphNodes(node, "upstream")) {
-    candidate.__nai4aSchedulerReceiveSamplerResolution?.(detail);
-  }
-  if (typeof scope.dispatchEvent === "function") {
-    const EventClass = scope.CustomEvent;
-    if (typeof EventClass === "function") {
-      scope.dispatchEvent(new EventClass(NAI4A_SAMPLER_RESOLUTION_EVENT, { detail }));
-    }
-  }
-  return detail;
-}
-
 function naiResolutionTier(node) {
   const sizeClass = node?.widgets?.find((widget) => widget?.name === "size_class")?.value;
   if (RESOLUTION_TIERS.includes(sizeClass)) return sizeClass;
@@ -347,7 +320,6 @@ export function applyNaiSamplerRatioHint(node, plan) {
     const heightWidget = node?.widgets?.find((widget) => widget?.name === "height");
     writeNaiNodeWidget(node, widthWidget, width, { callback: true });
     writeNaiNodeWidget(node, heightWidget, height, { callback: true });
-    notifyNaiSamplerResolution(node);
   }
   return { width, height, tier };
 }
@@ -543,7 +515,6 @@ export function setupNaiSamplerNode(node, hostApp = app) {
       node.setDirtyCanvas?.(true, true);
       node.graph?.setDirtyCanvas?.(true, true);
       node.graph?.change?.();
-      notifyNaiSamplerResolution(node);
     }
     return changed;
   };
@@ -617,7 +588,6 @@ export function setupNaiSamplerNode(node, hostApp = app) {
         hideNaiInternalWidget(aspectRatioWidget);
         persistNaiResolutionTier(node, naiResolutionTier(node), sizeClassWidget);
         sync();
-        notifyNaiSamplerResolution(node);
       }
     });
     return result;
@@ -631,7 +601,6 @@ export function setupNaiSamplerNode(node, hostApp = app) {
     return originalRemoved?.apply(this, arguments);
   };
   sync();
-  requestAnimationFrame(() => notifyNaiSamplerResolution(node));
   return true;
 }
 
@@ -642,7 +611,7 @@ app.registerExtension({
       const payload = event?.detail || {};
       if (!isNaiSamplerSettingsEvent(payload)) return;
       const plan = payload.nai || payload.settings || payload.plan || {};
-      for (const node of selectedNaiSamplerNodes(payload)) {
+      for (const node of naiSamplerEventTargets(payload)) {
         applyNaiSamplerSettingsPlan(node, plan);
       }
     });

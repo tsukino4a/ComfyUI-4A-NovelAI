@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import logging
 import re
 import sys
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 try:
     from ..domain.wildcard_syntax import WildcardCandidate
@@ -25,9 +26,17 @@ class _PassthroughWildcardResolver:
     def resolve(self, _key: str) -> tuple[Any, ...]:
         return ()
 
+    def to_nai(self, text: str) -> str:
+        return text
+
 
 PASSTHROUGH_RESOLVER = _PassthroughWildcardResolver()
 _PM4A_LIBRARY_MODULE = ""
+_PM4A_RESOLVER: "Pm4aResolver | None" = None
+
+
+def _unchanged(text: str) -> str:
+    return text
 
 
 def normalize_key(value: str) -> str:
@@ -59,11 +68,13 @@ class WildcardLibraryResolver:
 
     candidates: Mapping[str, tuple[WildcardCandidate, ...]]
     display_paths: Mapping[str, str]
+    converter: Callable[[str], str] = _unchanged
 
     @classmethod
     def from_entries(
         cls,
         entries: Mapping[str, Iterable[WildcardCandidate | str]],
+        converter: Callable[[str], str] = _unchanged,
     ) -> "WildcardLibraryResolver":
         candidates: dict[str, tuple[WildcardCandidate, ...]] = {}
         displays: dict[str, str] = {}
@@ -87,7 +98,11 @@ class WildcardLibraryResolver:
                 {key: candidates[key] for key in ordered_keys}
             ),
             display_paths=MappingProxyType(dict(displays)),
+            converter=converter,
         )
+
+    def to_nai(self, text: str) -> str:
+        return self.converter(text)
 
     def resolve(self, raw_key: str) -> tuple[WildcardCandidate, ...]:
         key = normalize_key(raw_key)
@@ -152,13 +167,37 @@ def _pm4a_prompt_library_module() -> Any | None:
     return None
 
 
+@dataclass(frozen=True)
+class Pm4aResolver:
+    """4APM's live resolver paired with 4APM's Comfy→NAI weight conversion."""
+
+    library: Any
+    converter: Callable[[str], str]
+
+    def resolve(self, key: str) -> Any:
+        return self.library.resolve(key)
+
+    def to_nai(self, text: str) -> str:
+        return self.converter(text)
+
+
+def _pm4a_converter(library_module: Any) -> Callable[[str], str]:
+    package = library_module.__name__.removesuffix("services.prompt_library")
+    return importlib.import_module(f"{package}domain.anima_to_nai").convert_prompt
+
+
 def snapshot_resolver() -> Any:
     """Return 4APM's live resolver, or a no-op when that plugin is not loaded."""
+    global _PM4A_RESOLVER
     module = _pm4a_prompt_library_module()
     if module is None:
         return PASSTHROUGH_RESOLVER
     try:
-        return module.snapshot_resolver()
+        library = module.snapshot_resolver()
+        # Leaf-count caches key on resolver identity, so reuse one wrapper per snapshot.
+        if _PM4A_RESOLVER is None or _PM4A_RESOLVER.library is not library:
+            _PM4A_RESOLVER = Pm4aResolver(library, _pm4a_converter(module))
+        return _PM4A_RESOLVER
     except Exception as exc:
         logger.warning("4APM in-memory wildcard snapshot is unavailable: %s", exc)
         return PASSTHROUGH_RESOLVER

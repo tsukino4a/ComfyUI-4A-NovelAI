@@ -13,7 +13,6 @@ from random import Random
 from typing import Any, Sequence
 
 try:
-    from .anima_to_nai import PromptSyntaxError, convert_prompt
     from .wildcard_syntax import (
         ExpansionContext,
         ExpansionResult,
@@ -23,7 +22,6 @@ try:
         WildcardSyntaxError,
     )
 except ImportError:  # pragma: no cover - standalone import convenience
-    from domain.anima_to_nai import PromptSyntaxError, convert_prompt  # type: ignore
     from domain.wildcard_syntax import (  # type: ignore
         ExpansionContext,
         ExpansionResult,
@@ -160,31 +158,33 @@ def _nai_block(candidate: Any) -> dict[str, Any]:
     return nai if isinstance(nai, dict) else {}
 
 
-def _nai_or_converted(nai_value: Any, fallback: Any) -> str:
+def _nai_or_converted(nai_value: Any, fallback: Any, resolver: WildcardResolver) -> str:
     if isinstance(nai_value, str) and nai_value.strip():
         return nai_value
     text = fallback if isinstance(fallback, str) else ""
     if not text:
         return ""
     try:
-        return convert_prompt(text)
-    except PromptSyntaxError as exc:
+        return resolver.to_nai(text)
+    except ValueError as exc:
         raise ValueError(f"无法将提示词从 Comfy/Anima 权重语法转换为 NAI：{exc}") from exc
 
 
-def prompt_for_nai(candidate: Any) -> str:
+def prompt_for_nai(candidate: Any, resolver: WildcardResolver) -> str:
     """Prefer stored NAI text; otherwise convert Comfy/Anima weights."""
     return _nai_or_converted(
         _nai_block(candidate).get("content"),
         getattr(candidate, "content", ""),
+        resolver,
     )
 
 
-def negative_for_nai(candidate: Any) -> str:
+def negative_for_nai(candidate: Any, resolver: WildcardResolver) -> str:
     """Prefer stored NAI negative; otherwise convert Comfy/Anima weights."""
     return _nai_or_converted(
         _nai_block(candidate).get("negative"),
         getattr(candidate, "negative", ""),
+        resolver,
     )
 
 
@@ -353,7 +353,7 @@ def _leaf_count_key(
     next_stack = stack + (key,)
     branches: list[int] = []
     for option_index, candidate in enumerate(candidates):
-        content = prompt_for_nai(candidate)
+        content = prompt_for_nai(candidate, resolver)
         if "__" not in content:
             branches.append(1)
             continue
@@ -474,7 +474,7 @@ def _candidate_content(
         raise WildcardResolutionError(
             f"检测到循环通配符引用 {reference.key!r}，位置 {reference.position}"
         )
-    negative = negative_for_nai(candidate)
+    negative = negative_for_nai(candidate, resolver)
     if negative:
         accumulator.negatives.append(negative)
         accumulator.negative_keys.append(candidate.key)
@@ -488,7 +488,7 @@ def _candidate_content(
             accumulator.nai_list.append(copied)
         accumulator.characters.extend(_character_templates(candidate, context.mode))
     return _expand_nodes(
-        parse(prompt_for_nai(candidate)),
+        parse(prompt_for_nai(candidate, resolver)),
         resolver,
         context,
         state,

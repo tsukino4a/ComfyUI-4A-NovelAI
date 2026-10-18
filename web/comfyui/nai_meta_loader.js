@@ -14,14 +14,7 @@ import {
   uploadInputImage,
 } from "./nai_image_drop.js";
 import {
-  META_MODEL_PROPERTY,
-  META_SAMPLER_PROPERTY,
-  META_SCHEDULER_PROPERTY,
   applyNaiMetadata,
-  naiModelNodes,
-  naiSamplerNodes,
-  naiSchedulerNodes,
-  naiTargetLabel,
   readNaiMetadataSnapshot,
   sendAllNaiPrompts,
   sendNaiMetadataCharacter,
@@ -46,7 +39,6 @@ function injectStyles() {
     .nai4a-meta-status { min-width:0; max-width:42%; color:#9ca3aa; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
     .nai4a-meta-button { height:24px; padding:2px 7px; border:0; border-radius:4px; color:#c9cdd1; background:#3a3e43; cursor:pointer; font:inherit; white-space:nowrap; }
     .nai4a-meta-button:hover { color:#fff; background:#464b51; }
-    .nai4a-meta-target { width:142px; height:24px; min-width:0; padding:2px 5px; border:1px solid #4b5359; border-radius:4px; color:#ddd; background:#1b1d20; font:inherit; }
     .nai4a-meta-workspace { min-height:0; flex:1; display:flex; gap:0; overflow:hidden; }
     .nai4a-meta-preview { flex:0 0 34%; min-width:120px; min-height:0; overflow:hidden; display:flex; flex-direction:column; border:1px solid #464a50; border-radius:6px; background:#202327; }
     .nai4a-meta-preview[hidden] { display:none; }
@@ -150,40 +142,6 @@ function showRawMetadata(metadata, t) {
   document.body.appendChild(overlay);
 }
 
-function targetSelect(node, property, nodesProvider, title, t) {
-  const select = document.createElement("select");
-  select.className = "nai4a-meta-target";
-  select.title = title;
-  const refresh = () => {
-    const targets = nodesProvider(node.graph || app.graph);
-    const previous = String(node.properties?.[property] || select.value || "");
-    select.replaceChildren();
-    if (targets.length > 1) {
-      const placeholder = document.createElement("option");
-      placeholder.value = "";
-      placeholder.textContent = title;
-      select.appendChild(placeholder);
-    }
-    for (const target of targets) {
-      const option = document.createElement("option");
-      option.value = String(target.id);
-      option.textContent = naiTargetLabel(target);
-      select.appendChild(option);
-    }
-    if (targets.some((target) => String(target.id) === previous)) select.value = previous;
-    else if (targets.length === 1) select.value = String(targets[0].id);
-    else select.value = "";
-    select.hidden = targets.length < 2;
-    return targets;
-  };
-  select.onchange = () => {
-    node.properties = node.properties || {};
-    node.properties[property] = select.value;
-  };
-  refresh();
-  return { select, refresh, value: () => (refresh(), select.value) };
-}
-
 function iconButton(className, icon, title) {
   const button = document.createElement("button");
   button.type = "button";
@@ -275,15 +233,12 @@ function setupNode(node) {
   const sentStatus = (result) => t("已发送：{items}", {
     items: result.applied.map((item) => t(item)).join(t("、")),
   });
-  const schedulerTarget = targetSelect(
-    node, META_SCHEDULER_PROPERTY, naiSchedulerNodes, t("选择 NAI 调度器"), t,
-  );
   const rawButton = document.createElement("button");
   rawButton.type = "button";
   rawButton.className = "nai4a-meta-button";
   rawButton.textContent = t("查看完整元数据");
   rawButton.hidden = true;
-  summary.append(title, status, schedulerTarget.select, rawButton);
+  summary.append(title, status, rawButton);
 
   const workspace = document.createElement("div");
   workspace.className = "nai4a-meta-workspace";
@@ -357,17 +312,6 @@ function setupNode(node) {
     getMaxHeight: () => Math.max(390, Number(node.size?.[1] || 520) - 8),
   }));
   let currentDocument = null;
-  const modelTarget = targetSelect(
-    node, META_MODEL_PROPERTY, naiModelNodes, t("选择 NAI 模型加载器"), t,
-  );
-  const samplerTarget = targetSelect(
-    node, META_SAMPLER_PROPERTY, naiSamplerNodes, t("选择 NAI 采样器"), t,
-  );
-  const targetIds = () => ({
-    scheduler_id: schedulerTarget.value(),
-    sampler_id: samplerTarget.value(),
-    model_id: modelTarget.value(),
-  });
 
   const addModelCard = (payload) => {
     const model = payload?.model;
@@ -390,9 +334,7 @@ function setupNode(node) {
     );
     applyAll.onclick = () => {
       try {
-        const result = applyNaiMetadata(node, payload, {
-          ...targetIds(), settings: true, seed: true,
-        });
+        const result = applyNaiMetadata(node, payload, { settings: true, seed: true });
         setStatus(sentStatus(result));
       } catch (error) { setStatus(error?.message || String(error)); }
     };
@@ -403,12 +345,12 @@ function setupNode(node) {
         const result = applyNaiMetadata(
           node,
           { ...payload, parameters: {}, seed: null },
-          { ...targetIds(), settings: true },
+          { settings: true },
         );
         setStatus(sentStatus(result));
       } catch (error) { setStatus(error?.message || String(error)); }
     };
-    header.append(titleGroup, modelTarget.select, applyAll, send);
+    header.append(titleGroup, applyAll, send);
 
     const modelList = document.createElement("div");
     modelList.className = "nai4a-meta-model-list";
@@ -455,7 +397,7 @@ function setupNode(node) {
       RETURN_ICON,
       t("发送生成参数、分辨率和种子"),
     );
-    header.append(titleGroup, samplerTarget.select, send);
+    header.append(titleGroup, send);
     const grid = document.createElement("div");
     grid.className = "nai4a-meta-parameter-grid";
     const rows = [...Object.entries(parameters)];
@@ -485,7 +427,7 @@ function setupNode(node) {
     send.onclick = () => {
       try {
         const result = applyNaiMetadata(node, { ...payload, model: null }, {
-          ...targetIds(), settings: true, seed: true,
+          settings: true, seed: true,
         });
         setStatus(sentStatus(result));
       } catch (error) { setStatus(error?.message || String(error)); }
@@ -547,7 +489,7 @@ function setupNode(node) {
     polarity.onclick = () => show(activeKind === "negative" ? "positive" : "negative");
     send.onclick = () => {
       try {
-        sendNaiMetadataCharacter(node, character, index, targetIds());
+        sendNaiMetadataCharacter(node, character, index);
         setStatus(t("已追加角色 {index}", { index: index + 1 }));
       }
       catch (error) { setStatus(error?.message || String(error)); }
@@ -584,9 +526,9 @@ function setupNode(node) {
       kind: "prompt", title: t("正面提示词"), text: document.prompt || "",
       sendTitle: t("发送正面提示词"), setStatus, t,
       sendAllTitle: t("发送所有提示词和角色（替换）"),
-      onSendAll: isNai ? () => sendAllNaiPrompts(node, document, targetIds()) : null,
+      onSendAll: isNai ? () => sendAllNaiPrompts(node, document) : null,
       onSend: () => {
-        const result = applyNaiMetadata(node, document, { ...targetIds(), prompt: true });
+        const result = applyNaiMetadata(node, document, { prompt: true });
         return sentStatus(result);
       },
     }));
@@ -594,7 +536,7 @@ function setupNode(node) {
       kind: "uc", title: t("负面提示词"), text: document.uc || "",
       sendTitle: t("发送负面提示词"), setStatus, t,
       onSend: () => {
-        const result = applyNaiMetadata(node, document, { ...targetIds(), uc: true });
+        const result = applyNaiMetadata(node, document, { uc: true });
         return sentStatus(result);
       },
     }));
