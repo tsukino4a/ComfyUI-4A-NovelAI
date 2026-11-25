@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import math
 import tempfile
 import uuid
 import zipfile
@@ -9,12 +10,30 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .core import NovelAIError
 
 
 PRECISE_REFERENCE_SIZES = ((1024, 1536), (1536, 1024), (1472, 1472))
+# NovelAI V5 uses aspect-ratio buckets and center cropping for reference images.
+_V5_REFERENCE_PORTRAIT_SIZES = (
+    (256, 4096), (256, 4032), (256, 3968), (256, 3904), (256, 3840),
+    (256, 3776), (256, 3712), (256, 3648), (256, 3584), (256, 3520),
+    (256, 3456), (256, 3392), (256, 3328), (320, 3264), (320, 3200),
+    (320, 3136), (320, 3072), (320, 3008), (320, 2944), (320, 2880),
+    (320, 2816), (320, 2752), (384, 2688), (384, 2624), (384, 2560),
+    (384, 2496), (384, 2432), (384, 2368), (448, 2304), (448, 2240),
+    (448, 2176), (448, 2112), (512, 2048), (512, 1984), (512, 1920),
+    (512, 1856), (576, 1792), (576, 1728), (576, 1664), (640, 1600),
+    (640, 1536), (704, 1472), (704, 1408), (768, 1344), (768, 1280),
+    (832, 1216), (896, 1152), (960, 1088),
+)
+V5_REFERENCE_SIZES = (
+    *_V5_REFERENCE_PORTRAIT_SIZES,
+    (1024, 1024),
+    *((height, width) for width, height in reversed(_V5_REFERENCE_PORTRAIT_SIZES)),
+)
 
 
 def _numpy(value: Any) -> np.ndarray:
@@ -103,22 +122,37 @@ def tensor_to_png(
     return buffer.getvalue()
 
 
-def prepare_precise_reference_png(value: Any) -> bytes:
+def prepare_precise_reference_png(value: Any, *, is_v5: bool = False) -> bytes:
     array = np.rint(_image_array(value) * 255.0).astype(np.uint8)
     source = Image.fromarray(array, mode="RGB")
-    return _prepare_precise_source(source)
+    return _prepare_precise_source(source, is_v5=is_v5)
 
 
-def prepare_precise_reference_png_bytes(value: bytes) -> bytes:
+def prepare_precise_reference_png_bytes(value: bytes, *, is_v5: bool = False) -> bytes:
     try:
         with Image.open(io.BytesIO(value)) as image:
             source = image.convert("RGB")
-            return _prepare_precise_source(source)
+            return _prepare_precise_source(source, is_v5=is_v5)
     except Exception as exc:
         raise NovelAIError("无法解码 Precise Reference 图片。") from exc
 
 
-def _prepare_precise_source(source: Image.Image) -> bytes:
+def _prepare_precise_source(source: Image.Image, *, is_v5: bool) -> bytes:
+    if is_v5:
+        source_ratio = math.log(source.width / source.height)
+        target = min(
+            V5_REFERENCE_SIZES,
+            key=lambda size: abs(math.log(size[0] / size[1]) - source_ratio),
+        )
+        canvas = ImageOps.fit(source, target, Image.Resampling.LANCZOS)
+    else:
+        canvas = _pad_precise_reference(source)
+    buffer = io.BytesIO()
+    canvas.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _pad_precise_reference(source: Image.Image) -> Image.Image:
     source_ratio = source.width / source.height
     target_width, target_height = min(
         PRECISE_REFERENCE_SIZES,
@@ -137,9 +171,7 @@ def _prepare_precise_source(source: Image.Image) -> bytes:
         resized,
         ((target_width - resized.width) // 2, (target_height - resized.height) // 2),
     )
-    buffer = io.BytesIO()
-    canvas.save(buffer, format="PNG")
-    return buffer.getvalue()
+    return canvas
 
 
 @dataclass(frozen=True)

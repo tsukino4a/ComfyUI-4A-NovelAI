@@ -3,10 +3,14 @@ import { api } from "../../scripts/api.js";
 import {
   NAI4A_INTERNAL_INPUT_TYPE,
   createNaiTranslator,
+  graphNodes,
   hideNaiInternalWidget,
+  naiNodeClass,
   withSyncedDomWidth,
   writeNaiNodeWidget,
 } from "./nai_frontend_helpers.js";
+import { NAI_MODEL_NODE_CLASS } from "./nai_meta_core.js";
+import { NAI_SAMPLER_NODE_CLASS } from "./nai_sampler.js";
 import { scheduleNaiAccountRefresh } from "./nai_settings.js";
 
 export const NAI_REFERENCE_NODE_CLASS = "NovelAI4AReference";
@@ -16,7 +20,65 @@ const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 
 const INTERNAL_WIDGETS = new Set(["config_json"]);
 const INTERNAL_INPUTS = new Set(["config_json"]);
+const PRECISE_REFERENCE_TYPES = new Set(["character", "style", "character&style", "outfit"]);
+const referenceModelRefreshers = new WeakMap();
+const watchedReferenceGraphs = new WeakSet();
+const pendingReferenceGraphs = new WeakSet();
 let generatedId = 0;
+
+function referenceInputSource(node, inputName) {
+  const slot = node.inputs?.findIndex((input) => input.name === inputName) ?? -1;
+  let source = slot >= 0 ? node.getInputNode?.(slot) : null;
+  const visited = new Set();
+  while (naiNodeClass(source) === "Reroute") {
+    if (visited.has(source)) return null;
+    visited.add(source);
+    source = source.getInputNode?.(0);
+  }
+  return source;
+}
+
+function referenceModelGeneration(reference) {
+  let generation = null;
+  for (const sampler of graphNodes(reference.graph)) {
+    if (naiNodeClass(sampler) !== NAI_SAMPLER_NODE_CLASS) continue;
+    if (referenceInputSource(sampler, "references") !== reference) continue;
+    const loader = referenceInputSource(sampler, "model");
+    if (naiNodeClass(loader) !== NAI_MODEL_NODE_CLASS) return null;
+    if (loader.inputs?.some((input) => input.name === "model" && input.link != null)) {
+      return null;
+    }
+    const model = loader.widgets?.find((widget) => widget.name === "model")?.value;
+    const current = /^(?:V5 (?:Full|Curated)|nai-diffusion-5-(?:full|curated))$/.test(model)
+      ? "v5"
+      : /^(?:V4\.5 (?:Full|Curated)|nai-diffusion-4-5-(?:full|curated))$/.test(model)
+        ? "v45"
+        : null;
+    if (!current || (generation && generation !== current)) return null;
+    generation = current;
+  }
+  return generation;
+}
+
+function scheduleReferenceModelRefresh(graph) {
+  if (!graph || pendingReferenceGraphs.has(graph)) return;
+  pendingReferenceGraphs.add(graph);
+  Promise.resolve().then(() => {
+    pendingReferenceGraphs.delete(graph);
+    for (const node of graphNodes(graph)) referenceModelRefreshers.get(node)?.();
+  });
+}
+
+function watchReferenceGraph(graph) {
+  if (!graph || watchedReferenceGraphs.has(graph)) return;
+  watchedReferenceGraphs.add(graph);
+  const original = graph.onConnectionChange;
+  graph.onConnectionChange = function () {
+    const result = original?.apply(this, arguments);
+    scheduleReferenceModelRefresh(graph);
+    return result;
+  };
+}
 
 function nextId() {
   generatedId += 1;
@@ -34,9 +96,7 @@ function numberInRange(value, fallback, minimum, maximum) {
 
 function normalizeContent(value) {
   const source = String(value || "").toLowerCase();
-  if (source === "character") return "character";
-  if (source === "style") return "style";
-  return "character&style";
+  return PRECISE_REFERENCE_TYPES.has(source) ? source : "character&style";
 }
 
 export function defaultNaiReferenceItem(index = 0) {
@@ -51,6 +111,7 @@ export function defaultNaiReferenceItem(index = 0) {
     information_extracted: 0.7,
     strength: 0.6,
     reference_content: "character&style",
+    prefer_same_outfit: false,
     fidelity: 1,
   };
 }
@@ -99,9 +160,10 @@ export function normalizeNaiReferenceConfig(value) {
           item.strength,
           0.6,
           itemMode === "vibe" ? 0.01 : 0,
-          1,
+          itemMode === "vibe" ? 1 : 5,
         ),
         reference_content: normalizeContent(item.reference_content),
+        prefer_same_outfit: item.prefer_same_outfit === true,
         fidelity: numberInRange(item.fidelity, 1, 0, 1),
       };
       })
@@ -140,6 +202,7 @@ function injectStyles() {
     .nai4a-reference-mode button { height:25px; border:0; background:transparent; color:#aeb5bc; }
     .nai4a-reference-mode button.active { color:#fff; background:#3a4652; font-weight:700; }
     .nai4a-reference-model { display:flex; align-items:center; gap:7px; flex:0 0 auto; color:#aeb6be; }
+    .nai4a-reference-model[hidden] { display:none; }
     .nai4a-reference-model select { flex:1; padding:2px 6px; }
     .nai4a-reference-list { flex:1; min-height:0; display:flex; flex-direction:column; gap:7px; overflow:auto; padding-right:2px; scrollbar-width:thin; }
     .nai4a-reference-card { position:relative; flex:0 0 auto; overflow:hidden; border:1px solid #464a50; border-radius:6px; background:#292c30; }
@@ -165,6 +228,9 @@ function injectStyles() {
     .nai4a-reference-parameters { position:relative; min-width:0; display:flex; flex-direction:column; gap:6px; }
     .nai4a-reference-field { min-width:0; display:flex; flex-direction:column; gap:3px; color:#c7cdd3; }
     .nai4a-reference-field-label { color:#d8dce0; font-size:11px; font-weight:700; line-height:1.15; }
+    .nai4a-reference-check { display:flex; align-items:center; gap:5px; color:#c7cdd3; cursor:pointer; }
+    .nai4a-reference-check[hidden] { display:none; }
+    .nai4a-reference-check input[type=checkbox] { width:14px; height:14px; margin:0; }
     .nai4a-reference-number { display:grid; grid-template-columns:46px minmax(0,1fr); align-items:center; gap:7px; }
     .nai4a-reference-number input[type=number] { width:46px; height:24px; padding:2px 3px; border-color:#474d54; color:#f0f2f4; background:#1c1f23; text-align:center; font-variant-numeric:tabular-nums; appearance:textfield; -moz-appearance:textfield; }
     .nai4a-reference-number input[type=number]::-webkit-inner-spin-button, .nai4a-reference-number input[type=number]::-webkit-outer-spin-button { margin:0; -webkit-appearance:none; }
@@ -296,6 +362,7 @@ function setupReferenceNode(node) {
     if (INTERNAL_WIDGETS.has(item?.name)) hideNaiInternalWidget(item);
   }
   let config = normalizeNaiReferenceConfig(configWidget.value);
+  let modelGeneration = referenceModelGeneration(node);
   const itemsForMode = (mode = config.mode) => (
     mode === "precise" ? config.precise_items : config.vibe_items
   );
@@ -504,10 +571,14 @@ function setupReferenceNode(node) {
       else persist();
     };
     number.onchange = () => commit(number);
-    number.onblur = () => commit(number);
+    number.onblur = () => {
+      if (number.value !== String(item[key])) commit(number);
+    };
     range.oninput = () => apply(range);
     range.onchange = () => commit(range);
-    range.onblur = () => commit(range);
+    range.onblur = () => {
+      if (!Object.is(item[key], committedValue)) commit(range);
+    };
     controls.append(number, range);
     row.append(caption, controls);
     return row;
@@ -705,28 +776,62 @@ function setupReferenceNode(node) {
         Promise.resolve().then(() => ensureVibeMatch(item));
       }
     } else {
+      const supportsOutfit = modelGeneration !== "v45";
+      const maxStrength = supportsOutfit ? 5 : 1;
       const kind = document.createElement("select");
       kind.className = "nai4a-reference-kind";
-      for (const [value, label] of [
+      const kinds = [
         ["character&style", "角色与风格"],
         ["character", "角色"],
         ["style", "风格"],
-      ]) {
+      ];
+      if (supportsOutfit || item.reference_content === "outfit") {
+        kinds.push(["outfit", modelGeneration === "v5" ? "服装" : "服装（V5）"]);
+      }
+      for (const [value, label] of kinds) {
         const option = document.createElement("option");
         option.value = value;
         option.textContent = t(label);
+        option.disabled = value === "outfit" && !supportsOutfit;
         kind.appendChild(option);
       }
       kind.value = item.reference_content;
+      const outfitRow = document.createElement("label");
+      outfitRow.className = "nai4a-reference-check";
+      const outfit = document.createElement("input");
+      outfit.type = "checkbox";
+      outfit.checked = item.prefer_same_outfit;
+      outfit.onchange = () => {
+        item.prefer_same_outfit = outfit.checked;
+        persist();
+      };
+      outfitRow.append(outfit, t(modelGeneration === "v5" ? "优先同款服装" : "优先同款服装（V5）"));
+      const warning = document.createElement("div");
+      warning.className = "nai4a-reference-status warning";
+      const updatePreciseControls = () => {
+        outfitRow.hidden = kind.value !== "character" && kind.value !== "character&style";
+        const message = !supportsOutfit && item.reference_content === "outfit"
+          ? "服装参考仅适用于 V5"
+          : item.strength > maxStrength ? "V4.5 参考强度最高为 1" : "";
+        warning.textContent = t(message);
+        warning.hidden = !message;
+      };
+      updatePreciseControls();
       kind.onchange = () => {
         item.reference_content = kind.value;
+        updatePreciseControls();
         persist();
       };
       body.append(
         kind,
-        inputPair(item, "strength", "Strength", 0, 1),
-        inputPair(item, "fidelity", "Fidelity", 0, 1),
+        inputPair(item, "strength", "Strength", 0, maxStrength, 0.01, () => {
+          updatePreciseControls();
+          persist();
+        }),
       );
+      if (supportsOutfit) body.append(outfitRow);
+      if (modelGeneration !== "v5") body.append(inputPair(item, "fidelity", "Fidelity", 0, 1));
+      if (!supportsOutfit) body.append(warning);
     }
     cardBody.append(preview, body);
     card.append(header, cardBody);
@@ -804,8 +909,9 @@ function setupReferenceNode(node) {
     }
     if (!looksLikeImageFile(file)) throw new Error(t("只支持图片或 .naiv4vibe 文件"));
     if (file.size > MAX_IMAGE_BYTES) throw new Error(t("图片不能超过 32 MB"));
-    const activeItems = itemsForMode();
-    if (config.mode === "vibe" && activeItems.length >= 16) {
+    const mode = config.mode;
+    const activeItems = itemsForMode(mode);
+    if (mode === "vibe" && activeItems.length >= 16) {
       throw new Error(t("Vibe 最多支持 16 个资源"));
     }
     const form = new FormData();
@@ -817,12 +923,13 @@ function setupReferenceNode(node) {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || t("参考图片读取失败"));
     const item = defaultNaiReferenceItem(activeItems.length);
+    if (mode === "precise" && modelGeneration === "v5") item.strength = 1;
     item.name = String(payload.name || file.name.replace(/\.[^.]+$/, "") || item.name);
     item.source = "image";
     item.image_file = payload.filename;
     item.vibe_file = "";
-    item.vibe_cache_required = config.mode === "vibe";
-    item.enabled = config.mode !== "vibe";
+    item.vibe_cache_required = mode === "vibe";
+    item.enabled = mode !== "vibe";
     activeItems.push(item);
   };
 
@@ -889,10 +996,36 @@ function setupReferenceNode(node) {
   const originalRemoved = node.onRemoved;
   node.onRemoved = function () {
     setOuterDropHighlight(false);
+    referenceModelRefreshers.delete(node);
     main.remove();
     delete node.__nai4aReferenceReady;
     return originalRemoved?.apply(this, arguments);
   };
+
+  const originalAdded = node.onAdded;
+  node.onAdded = function () {
+    const result = originalAdded?.apply(this, arguments);
+    watchReferenceGraph(this.graph);
+    scheduleReferenceModelRefresh(this.graph);
+    return result;
+  };
+  const originalConfigure = node.onConfigure;
+  node.onConfigure = function () {
+    const result = originalConfigure?.apply(this, arguments);
+    config = normalizeNaiReferenceConfig(configWidget.value);
+    vibeMatchStates.clear();
+    watchReferenceGraph(this.graph);
+    scheduleReferenceModelRefresh(this.graph);
+    renderAll();
+    return result;
+  };
+  referenceModelRefreshers.set(node, () => {
+    const current = referenceModelGeneration(node);
+    if (modelGeneration === current) return;
+    modelGeneration = current;
+    if (config.mode === "precise") renderAll();
+  });
+  watchReferenceGraph(node.graph);
 
   referenceWidget = node.addDOMWidget(
     "nai4a-reference-ui",
@@ -925,6 +1058,29 @@ function setupReferenceNode(node) {
 app.registerExtension({
   name: "ComfyUI-4A-NovelAI.NAIReference",
   async beforeRegisterNodeDef(nodeType, nodeData) {
+    if (nodeData.name === NAI_MODEL_NODE_CLASS) {
+      const originalChanged = nodeType.prototype.onWidgetChanged;
+      nodeType.prototype.onWidgetChanged = function (name) {
+        const result = originalChanged?.apply(this, arguments);
+        if (name === "model") scheduleReferenceModelRefresh(this.graph);
+        return result;
+      };
+      const originalCreated = nodeType.prototype.onNodeCreated;
+      nodeType.prototype.onNodeCreated = function () {
+        const result = originalCreated?.apply(this, arguments);
+        const model = this.widgets?.find((widget) => widget.name === "model");
+        if (!model) return result;
+        const node = this;
+        const originalCallback = model.callback;
+        model.callback = function () {
+          const value = originalCallback?.apply(this, arguments);
+          scheduleReferenceModelRefresh(node.graph);
+          return value;
+        };
+        return result;
+      };
+      return;
+    }
     if (nodeData.name !== NAI_REFERENCE_NODE_CLASS) return;
     const originalCreated = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {

@@ -13,6 +13,7 @@ from ..services.core import (
     IMAGE_UPSCALE_SCALES,
     IMAGE_SIZE_CLASSES,
     MODEL_LABELS,
+    PRECISE_REFERENCE_TYPES,
     SAMPLERS,
     SCHEDULERS,
     V5_MODELS,
@@ -21,6 +22,7 @@ from ..services.core import (
     detect_mode,
     model_id,
     resolve_image_dimensions,
+    validate_references,
     validate_sampling,
 )
 from ..services.image_io import (
@@ -113,16 +115,6 @@ class NAIUsageMonitorNode:
         return ()
 
 
-def _existing_references(value: Any) -> list[dict]:
-    if value is None:
-        return []
-    if not isinstance(value, (list, tuple)):
-        raise NovelAIError("references 输入不是有效参考资源列表。")
-    if not all(isinstance(item, dict) for item in value):
-        raise NovelAIError("references 输入包含无效资源。")
-    return list(value)
-
-
 REFERENCE_IMAGE_PREFIX = "nai_ref_"
 REFERENCE_DEFAULT_CONFIG = json.dumps(
     {
@@ -182,7 +174,7 @@ def _normalize_reference_config(value: Any) -> dict[str, Any]:
         reference_content = str(
             raw.get("reference_content", "character&style")
         ).lower()
-        if reference_content not in {"character", "style", "character&style"}:
+        if reference_content not in PRECISE_REFERENCE_TYPES:
             raise NovelAIError(f"第 {index + 1} 个参考资源的 reference_content 无效。")
         filename = str(raw.get("vibe_file") or "").strip()
         if filename:
@@ -198,7 +190,10 @@ def _normalize_reference_config(value: Any) -> dict[str, Any]:
         if source not in {"file", "image"}:
             raise NovelAIError(f"第 {index + 1} 个参考资源的 source 无效。")
         strength = _reference_number(
-            raw.get("strength"), 0.6, 0.01 if mode == "vibe" else 0.0, 1.0
+            raw.get("strength"),
+            0.6,
+            0.01 if mode == "vibe" else 0.0,
+            1.0 if mode == "vibe" else 5.0,
         )
         fidelity = _reference_number(raw.get("fidelity"), 1.0, 0.0, 1.0)
         item = {
@@ -211,6 +206,7 @@ def _normalize_reference_config(value: Any) -> dict[str, Any]:
             "image_file": image_filename,
             "strength": strength,
             "reference_content": reference_content,
+            "prefer_same_outfit": raw.get("prefer_same_outfit") is True,
             "fidelity": fidelity,
         }
         if mode == "vibe":
@@ -284,6 +280,7 @@ class NAIReferenceNode:
                         "image": image_value,
                         "image_png": image_png,
                         "description": item["reference_content"],
+                        "prefer_same_outfit": item["prefer_same_outfit"],
                         "strength": float(item["strength"]),
                         "fidelity": float(item["fidelity"]),
                     }
@@ -384,21 +381,12 @@ class NAIImageInputNode:
         )
 
 
-def _preflight_references(resources: list[dict]) -> None:
-    kinds = [item.get("kind") for item in resources]
-    if any(kind not in {"vibe", "precise"} for kind in kinds):
-        raise NovelAIError("references 中包含未知资源类型。")
-    if kinds.count("vibe") > 16:
-        raise NovelAIError("Vibe 最多支持 16 个资源。")
-    if "vibe" in kinds and "precise" in kinds:
-        raise NovelAIError("NovelAI 不允许同时使用 Vibe 与 Precise Reference。")
-
-
 def _resolve_references(
     resources: list[dict],
     selected_model: str,
 ) -> list[dict]:
     resolved = []
+    is_v5 = selected_model in V5_MODELS
     for resource in resources:
         if resource["kind"] == "vibe":
             information = float(resource.get("information_extracted", 0.7))
@@ -443,13 +431,16 @@ def _resolve_references(
                 {
                     "kind": "precise",
                     "image_png": (
-                        prepare_precise_reference_png_bytes(image_png)
+                        prepare_precise_reference_png_bytes(image_png, is_v5=is_v5)
                         if image_png is not None
-                        else prepare_precise_reference_png(resource.get("image"))
+                        else prepare_precise_reference_png(
+                            resource.get("image"), is_v5=is_v5
+                        )
                     ),
                     "description": resource.get("description", "character&style"),
+                    "prefer_same_outfit": resource.get("prefer_same_outfit", False),
                     "strength": float(resource.get("strength", 1.0)),
-                    "fidelity": float(resource.get("fidelity", 1.0)),
+                    "fidelity": resource.get("fidelity", 1.0),
                 }
             )
     return resolved
@@ -607,11 +598,7 @@ class NAISamplerNode:
                 "image_format": "webp" if save_webp else "png",
             }
         )
-        resources = _existing_references(references)
-        if selected in V5_MODELS:
-            resources = []
-        else:
-            _preflight_references(resources)
+        resources = validate_references(references, selected, mode)
         image_png = (
             tensor_to_png(image, width=settings["width"], height=settings["height"])
             if image is not None
@@ -627,7 +614,6 @@ class NAISamplerNode:
             if mask is not None
             else None
         )
-        client = self._client()
         resolved_references = _resolve_references(resources, selected)
         payload, attachments = build_generation_request(
             selected,
@@ -640,6 +626,7 @@ class NAISamplerNode:
             characters=character_data,
             references=resolved_references,
         )
+        client = self._client()
         if streaming:
             results = client.generate_stream(
                 payload,

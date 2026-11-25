@@ -24,6 +24,7 @@ V5_MODELS = frozenset(
     {"nai-diffusion-5-full", "nai-diffusion-5-curated"}
 )
 V45_MODELS = MODEL_IDS - V5_MODELS
+PRECISE_REFERENCE_TYPES = frozenset({"character", "style", "character&style", "outfit"})
 INPAINT_MODELS = {
     "nai-diffusion-5-full": "nai-diffusion-5-full-inpainting",
     # NovelAI currently routes Curated V5 infill through Curated V4.5.
@@ -45,6 +46,7 @@ SCHEDULERS = ("karras", "exponential", "polyexponential")
 SIZE_CLASSES = ("Normal", "Large", "Wallpaper", "Small")
 ASPECT_RATIOS = ("Portrait", "Landscape", "Square")
 _VIBE_CACHE_HMAC_KEY = os.urandom(32)
+_PRECISE_REFERENCE_CACHE_HMAC_KEY = os.urandom(32)
 SIZE_PRESETS = {
     ("Small", "Portrait"): (512, 768),
     ("Small", "Landscape"): (768, 512),
@@ -296,9 +298,10 @@ def _v4_prompts(
     return positive_v4, negative_v4
 
 
-def _validate_resolved_references(
+def validate_references(
     references: Any,
     selected_model: str,
+    mode: str,
 ) -> list[dict[str, Any]]:
     if references is None:
         return []
@@ -306,9 +309,9 @@ def _validate_resolved_references(
         raise NovelAIError("references 必须是参考资源列表。")
     if not all(isinstance(item, dict) for item in references):
         raise NovelAIError("references 输入包含无效资源。")
-    result = list(references)
     if selected_model in V5_MODELS:
-        return []
+        references = [item for item in references if item.get("kind") != "vibe"]
+    result = list(references)
     vibes = [item for item in result if item.get("kind") == "vibe"]
     precise = [item for item in result if item.get("kind") == "precise"]
     unknown = [
@@ -320,16 +323,34 @@ def _validate_resolved_references(
         raise NovelAIError("Vibe 最多支持 16 个资源。")
     if vibes and precise:
         raise NovelAIError("NovelAI 不允许同时使用 Vibe 与 Precise Reference。")
+    if precise and selected_model in V5_MODELS and mode == "infill":
+        raise NovelAIError("V5 局部重绘暂不支持精准参考，请停用参考卡片后再试。")
     return result
 
 
-def _vibe_cache_key(encoding: bytes) -> str:
-    normalized = base64.b64encode(encoding).decode("ascii")
+def _reference_cache_key(data: bytes, key: bytes) -> str:
     return hmac.new(
-        _VIBE_CACHE_HMAC_KEY,
-        normalized.encode("ascii"),
+        key,
+        base64.b64encode(data),
         hashlib.sha256,
     ).hexdigest()
+
+
+def _precise_reference_caption(item: dict[str, Any], is_v5: bool) -> str:
+    content = str(item.get("description", "character&style"))
+    if content not in PRECISE_REFERENCE_TYPES:
+        raise NovelAIError(f"未知精准参考类型：{content}")
+    if content == "outfit":
+        if not is_v5:
+            raise NovelAIError("服装参考仅适用于 V5 模型。")
+        return "costume"
+    if is_v5:
+        prefer_same_outfit = item.get("prefer_same_outfit") is True
+        if content == "character" and prefer_same_outfit:
+            return "character_mainoutfit"
+        if content == "character&style" and not prefer_same_outfit:
+            return "character&style_anyoutfit"
+    return content
 
 
 def build_generation_request(
@@ -364,7 +385,7 @@ def build_generation_request(
         raise NovelAIError(
             "V5 Curated 局部重绘当前回退到 V4.5 Curated，最多支持 6 个角色。"
         )
-    reference_items = _validate_resolved_references(references, selected)
+    reference_items = validate_references(references, selected, mode)
     positive_v4, negative_v4 = _v4_prompts(
         str(positive), str(negative), character_items
     )
@@ -435,7 +456,7 @@ def build_generation_request(
             attachments[field] = raw_encoding
             cached_references.append(
                 {
-                    "cache_secret_key": _vibe_cache_key(raw_encoding),
+                    "cache_secret_key": _reference_cache_key(raw_encoding, _VIBE_CACHE_HMAC_KEY),
                     "data": field,
                 }
             )
@@ -459,6 +480,7 @@ def build_generation_request(
 
     precise = [item for item in reference_items if item["kind"] == "precise"]
     if precise:
+        is_v5 = selected in V5_MODELS
         images = []
         descriptions = []
         strengths = []
@@ -468,18 +490,24 @@ def build_generation_request(
             image = item.get("image_png")
             if not isinstance(image, (bytes, bytearray, memoryview)) or not image:
                 raise NovelAIError("精准参考资源缺少有效图片。")
-            fidelity = float(
-                _number("Reference fidelity", item.get("fidelity", 1.0), 0, 1)
-            )
-            field = f"director_reference_{index}"
-            attachments[field] = bytes(image)
-            images.append(field)
+            image = bytes(image)
+            field = f"director_ref_{index}" if is_v5 else f"director_reference_{index}"
+            attachments[field] = image
+            if is_v5:
+                images.append(
+                    {
+                        "cache_secret_key": _reference_cache_key(
+                            image, _PRECISE_REFERENCE_CACHE_HMAC_KEY
+                        ),
+                        "data": field,
+                    }
+                )
+            else:
+                images.append(field)
             descriptions.append(
                 {
                     "caption": {
-                        "base_caption": str(
-                            item.get("description", "character&style")
-                        ),
+                        "base_caption": _precise_reference_caption(item, is_v5),
                         "char_captions": [],
                     },
                     "legacy_uc": False,
@@ -491,13 +519,19 @@ def build_generation_request(
                         "Reference strength",
                         item.get("strength", 1.0),
                         0,
-                        1,
+                        5 if is_v5 else 1,
                     )
                 )
             )
+            fidelity = 1.0
+            if not is_v5:
+                fidelity = _number("Reference fidelity", item.get("fidelity", 1.0), 0, 1)
             secondary.append(1.0 - fidelity)
             information.append(1.0)
-        parameters["director_reference_images"] = images
+        image_key = (
+            "director_reference_images_cached" if is_v5 else "director_reference_images"
+        )
+        parameters[image_key] = images
         parameters["director_reference_descriptions"] = descriptions
         parameters["director_reference_strength_values"] = strengths
         parameters["director_reference_secondary_strength_values"] = secondary

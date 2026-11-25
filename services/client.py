@@ -54,6 +54,7 @@ def _generation_retry_delays(payload: dict) -> tuple[int, ...]:
         and samples == 1
         and not parameters.get("image")
         and not parameters.get("director_reference_images")
+        and not parameters.get("director_reference_images_cached")
         and vibe_count <= 4
     ):
         return (1, 2)
@@ -167,17 +168,7 @@ class NovelAIClient:
         *,
         retry_generation: bool = False,
     ):
-        files: dict[str, tuple[str, bytes | str, str]] = {
-            "request": (
-                "request.json",
-                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-                "application/json",
-            )
-        }
-        for field, content in (attachments or {}).items():
-            if not isinstance(content, (bytes, bytearray, memoryview)) or not content:
-                raise NovelAIError(f"请求附件 {field} 为空或格式无效。")
-            files[field] = (f"{field}.png", bytes(content), "image/png")
+        files = self._multipart_files(payload, attachments)
         delays = _generation_retry_delays(payload) if retry_generation else ()
         for attempt in range(len(delays) + 1):
             try:
@@ -201,6 +192,24 @@ class NovelAIClient:
                     close()
             time.sleep(delays[attempt])
         raise AssertionError("unreachable")
+
+    @staticmethod
+    def _multipart_files(
+        payload: dict,
+        attachments: dict[str, bytes] | None,
+    ) -> dict[str, tuple[str, bytes | str, str]]:
+        files: dict[str, tuple[str, bytes | str, str]] = {
+            "request": (
+                "request.json",
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                "application/json",
+            )
+        }
+        for field, content in (attachments or {}).items():
+            if not isinstance(content, (bytes, bytearray, memoryview)) or not content:
+                raise NovelAIError(f"请求附件 {field} 为空或格式无效。")
+            files[field] = (f"{field}.png", bytes(content), "image/png")
+        return files
 
     def generate(
         self,
@@ -245,8 +254,13 @@ class NovelAIClient:
         attachments: dict[str, bytes] | None = None,
         on_preview: Callable[[bytes, dict[str, Any]], None] | None = None,
     ) -> list[ImageResult]:
-        document = self._stream_payload(payload, attachments)
-        delays = _generation_retry_delays(document)
+        parameters = payload.get("parameters", {})
+        if parameters.get("director_reference_images_cached"):
+            document = {**payload, "parameters": {**parameters, "stream": "sse"}}
+            body = {"files": self._multipart_files(document, attachments)}
+        else:
+            body = {"json": self._stream_payload(payload, attachments)}
+        delays = _generation_retry_delays(payload)
         for attempt in range(len(delays) + 1):
             response = None
             retry = False
@@ -256,9 +270,9 @@ class NovelAIClient:
                 response = self._session.post(
                     self._stream_generation_endpoint,
                     headers=headers,
-                    json=document,
                     stream=True,
                     timeout=self._timeout,
+                    **body,
                 )
                 status = int(getattr(response, "status_code", 0))
                 if not 200 <= status < 300:

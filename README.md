@@ -8,7 +8,9 @@ Chinese video guide (Bilibili): https://www.bilibili.com/video/BV1Cz4968EVi
 
 A standalone NovelAI image-generation plugin for ComfyUI, supporting NovelAI Diffusion V4.5 and later only. It provides native NAI prompt scheduling, multi-character prompting, text-to-image / image-to-image / inpainting, Vibe and Precise Reference resources, metadata reuse, account usage monitoring, and byte-for-byte saving of NovelAI's original PNG or lossless WebP output.
 
-**Current release: 1.1.3** — non-NAI images without 4APM or A1111 metadata can have their positive and negative prompts read from ComfyUI's native metadata; supports the newer ComfyUI assets panel, so images dragged from output subfolders load correctly.
+**1.2.0** adds Precise Reference for V5 Full and V5 Curated, including Outfit Reference and model-specific reference controls.
+
+**1.1.3** — non-NAI images without 4APM or A1111 metadata can have their positive and negative prompts read from ComfyUI's native metadata; supports the newer ComfyUI assets panel, so images dragged from output subfolders load correctly.
 
 **1.1.2** — 4APM sends and the metadata tools now reach every NAI node in the workflow without target selection; Wildcard expansion converts Comfy prompts with 4APM's weight converter.
 
@@ -72,12 +74,22 @@ In those last two modes, NAI Image Input owns the generation size. It keeps the 
 
 ### Vibe and Precise Reference cards
 
-Drop images or `.naiv4vibe` files directly onto NAI Reference Resources. One multi-card interface manages either Vibe or Precise Reference resources; the two modes stay mutually exclusive. Precise Reference cards can target character, style, or character and style together.
+Connect **NAI Model Loader** and **NAI Reference Resources** to the `model` and `references` inputs on the same **NAI Sampler**. Select **Precise Reference**, then drop images onto NAI Reference Resources. Each image gets a card with its own reference type and strength.
 
-Image Vibes reuse matching local encodings when available. A missing encoding is never purchased silently: encoding requires the explicit **Encode and save** action and confirmation. V5 currently ignores connected Reference resources silently, matching the intended V5 workflow; V4.5 uses the configured Vibe or Precise Reference cards.
+| Model | Reference types | Default strength for new cards | Strength range | Extra control |
+|-------|-----------------|-------------------------------|----------------|---------------|
+| V5 Full / Curated | Character, Style, Character & Style, Outfit | 1 | 0–5 | **Prefer same outfit** for Character and Character & Style |
+| V4.5 Full / Curated | Character, Style, Character & Style | 0.6 | 0–1 | **Fidelity** |
+
+The card uses the connected model to choose which controls to show. If the model is unknown or the reference node feeds both model families, both sets of controls are available and new cards start at 0.6. Changing the model selection preserves saved card values.
+
+V5 Precise Reference works with text-to-image and img2img. After upgrading, enabled Precise Reference cards in existing V5 workflows take effect when queued and may consume Anlas.
+
+For V4.5 Vibe Transfer, switch to **Vibe** and drop an image or a `.naiv4vibe` file. Image cards reuse matching local encodings. To create a new encoding, click **Encode (2 Anlas)** and confirm.
 
 <p align="center">
-  <img src="docs/images/references.png" alt="Vibe and Precise Reference cards" width="860">
+  <img src="docs/images/references.png" alt="V4.5 Reference Resources wired to NAI Sampler" width="860"><br>
+  <em>V4.5 wiring example from an earlier version.</em>
 </p>
 
 ### NovelAI metadata inspection and one-click apply
@@ -162,7 +174,7 @@ Custom dimensions are limited to 64–2048 and use 64-pixel steps. Image Input a
 ## Compatibility and behavior boundaries
 
 - Supported model selections: V5 Full, V5 Curated, V4.5 Full, and V4.5 Curated.
-- V5 silently ignores connected Vibe / Precise Reference resources.
+- V5 skips Vibe cards. For V5 inpainting, disable any active Precise Reference cards before queueing.
 - V5 Curated inpainting follows the current NovelAI client route through V4.5 Curated inpainting and therefore keeps the six-character limit for that mode.
 - Transient failures are retried only for single-image text generation within the Normal pixel budget with no more than 28 steps and no paid reference features. Large/Wallpaper, img2img, inpainting, more than four Vibes, Precise Reference, and Vibe encoding are sent only once.
 - Without 4APM the Scheduler does not expand `__wildcard__`. With 4APM it uses only the plain `__wildcard__` form; NovelAI brace and bracket syntax always remains native prompt text.

@@ -26,7 +26,7 @@
   },
   "NovelAI4AReference": {
     "display_name": "NAI 参考资源",
-    "description": "将图片或 Vibe 文件拖入节点，以多卡片管理互斥的 Vibe 或精准参考；角色参考已归入精准参考类型。",
+    "description": "将图片或 Vibe 文件拖入节点，以多卡片管理 Vibe 或精准参考。V5 精准参考也支持服装参考。",
     "inputs": {
       "reference_type": {
         "name": "参考类型",

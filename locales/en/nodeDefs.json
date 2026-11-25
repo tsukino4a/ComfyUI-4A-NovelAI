@@ -26,7 +26,7 @@
   },
   "NovelAI4AReference": {
     "display_name": "NAI Reference Resources",
-    "description": "Drop images or Vibe files onto the node to manage mutually exclusive Vibe or Precise Reference cards. Character reference is included in Precise Reference.",
+    "description": "Drop images or Vibe files onto the node to manage Vibe or Precise Reference cards. V5 Precise Reference also supports outfit references.",
     "inputs": {
       "reference_type": {
         "name": "Reference Type",
