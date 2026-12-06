@@ -51,7 +51,7 @@ function injectStyles() {
     .nai4a-meta-splitter[hidden] { display:none; }
     .nai4a-meta-splitter::before { content:""; position:absolute; top:0; bottom:0; left:6px; width:1px; border-radius:2px; background:#4b5056; transition:width .12s ease,left .12s ease,background .12s ease,box-shadow .12s ease; }
     .nai4a-meta-splitter:hover::before { left:5px; width:3px; background:#159eff; box-shadow:0 0 5px rgba(21,158,255,.55); }
-    .nai4a-meta-list { min-width:240px; min-height:0; flex:1 1 auto; overflow:auto; padding-right:3px; display:flex; flex-direction:column; gap:7px; scrollbar-width:thin; }
+    .nai4a-meta-list { min-width:240px; min-height:0; flex:1 1 auto; overflow:auto; padding-right:3px; display:flex; flex-direction:column; gap:7px; scrollbar-width:thin; scrollbar-gutter:stable; }
     .nai4a-meta-empty { padding:18px 12px; border:1px dashed #4b4f55; border-radius:6px; color:#9298a0; text-align:center; }
     .nai4a-meta-card { flex:0 0 auto; overflow:hidden; border:1px solid #464a50; border-radius:6px; background:#292c30; }
     .nai4a-meta-card.uc { border-color:#59464b; background:#2b2729; }
@@ -69,7 +69,7 @@ function injectStyles() {
     .nai4a-meta-copy svg, .nai4a-meta-return svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; }
     .nai4a-meta-card-body { padding:6px; border-top:1px solid #42464b; }
     .nai4a-meta-card.uc .nai4a-meta-card-body { border-top-color:#4e3d42; }
-    .nai4a-meta-text { width:100%; height:46px; min-height:46px; max-height:none; padding:5px 7px; resize:none; overflow:hidden; border:1px solid #4b4f55; border-radius:4px; color:#eceeef; background:#151719; font:12px/1.4 system-ui,sans-serif; user-select:text; cursor:text; }
+    .nai4a-meta-text { display:block; width:100%; height:auto; min-height:46px; max-height:none; field-sizing:content; padding:5px 7px; resize:none; overflow:hidden; overflow-wrap:anywhere; border:1px solid #4b4f55; border-radius:4px; color:#eceeef; background:#151719; font:12px/1.4 system-ui,sans-serif; user-select:text; cursor:text; }
     .nai4a-meta-parameter-grid { padding:5px; display:flex; flex-wrap:wrap; align-items:stretch; gap:4px; border-top:1px solid #424b50; }
     .nai4a-meta-parameter-item { flex:0 0 auto; width:max-content; max-width:100%; min-width:0; padding:3px 6px; display:flex; align-items:baseline; gap:5px; border:1px solid #454d52; border-radius:4px; background:#1b1e20; }
     .nai4a-meta-parameter-key { flex:0 0 auto; color:#99a2aa; font-size:10px; font-weight:650; letter-spacing:.04em; line-height:1.2; }
@@ -267,12 +267,36 @@ function setupNode(node) {
   empty.textContent = t("将含元数据的图片拖入此节点");
   list.appendChild(empty);
   let textResizeFrame = 0;
+  const supportsFieldSizing = () => (
+    typeof CSS !== "undefined" && Boolean(CSS.supports?.("field-sizing", "content"))
+  );
+  const measureTextareaHeight = (text) => {
+    const prevMinHeight = text.style.minHeight;
+    text.style.minHeight = "0px";
+    text.style.height = "0px";
+    const measured = Number(text.scrollHeight);
+    text.style.minHeight = prevMinHeight;
+    return Math.max(46, Number.isFinite(measured) ? Math.ceil(measured) + 4 : 46);
+  };
   const resizeTexts = () => {
     textResizeFrame = 0;
-    for (const text of list.querySelectorAll?.(".nai4a-meta-text") || []) {
-      text.style.height = "0px";
-      const measured = Number(text.scrollHeight);
-      text.style.height = `${Math.max(46, Number.isFinite(measured) ? Math.ceil(measured) + 2 : 46)}px`;
+    const items = Array.from(list.querySelectorAll?.(".nai4a-meta-text") || []);
+    if (!items.length) return;
+    if (supportsFieldSizing()) {
+      for (const text of items) text.style.height = "";
+      for (const text of items) {
+        if (Number(text.scrollHeight) > Number(text.clientHeight) + 1) {
+          text.style.height = `${measureTextareaHeight(text)}px`;
+        }
+      }
+      return;
+    }
+    for (let pass = 0; pass < 2; pass += 1) {
+      const widthBefore = Number(list.clientWidth);
+      for (const text of items) {
+        text.style.height = `${measureTextareaHeight(text)}px`;
+      }
+      if (Number(list.clientWidth) === widthBefore) break;
     }
   };
   const scheduleTextResize = () => {
@@ -297,7 +321,10 @@ function setupNode(node) {
   splitter.onpointerdown = (event) => {
     event.preventDefault();
     const rect = workspace.getBoundingClientRect();
-    const move = (moveEvent) => setPreviewRatio((moveEvent.clientX - rect.left) / rect.width);
+    const move = (moveEvent) => {
+      setPreviewRatio((moveEvent.clientX - rect.left) / rect.width);
+      scheduleTextResize();
+    };
     const stop = () => {
       globalThis.removeEventListener("pointermove", move, true);
       globalThis.removeEventListener("pointerup", stop, true);
@@ -488,6 +515,7 @@ function setupNode(node) {
       polarity.title = t(negative ? "显示角色正面提示词" : "显示角色负面提示词");
       polarity.setAttribute("aria-label", polarity.title);
       content.value = character[activeKind] || "";
+      scheduleTextResize();
     };
     polarity.onclick = () => show(activeKind === "negative" ? "positive" : "negative");
     send.onclick = () => {
