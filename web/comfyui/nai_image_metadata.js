@@ -445,3 +445,125 @@ export async function extractNovelAIStealthMetadata(file) {
     bitmap?.close?.();
   }
 }
+
+function normalizeCardNaiCharacters(value) {
+  const source = Array.isArray(value) ? value : [];
+  return source
+    .filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry))
+    .map((entry, index) => {
+      const x = finiteNumber(entry.x);
+      const y = finiteNumber(entry.y);
+      const automatic = entry.use_position === false || entry.automatic === true;
+      const hasPosition = !automatic && x !== null && y !== null;
+      return {
+        id: `char-${index + 1}`,
+        name: `角色 ${index + 1}`,
+        enabled: true,
+        positive: cleanText(entry.positive ?? entry.prompt),
+        negative: cleanText(entry.negative ?? entry.negative_prompt),
+        mode: "sequence",
+        use_position: hasPosition,
+        x: hasPosition ? clampNaiCoordinate(x) : 0.5,
+        y: hasPosition ? clampNaiCoordinate(y) : 0.5,
+        use_order: false,
+      };
+    });
+}
+
+/**
+ * Convert a 4A Prompt Manager library entry (`/pm4a/api/entry`) into an NAI
+ * metadata document. Unfilled prompt, UC, and character fields stay undefined
+ * so NAI Meta Apply skips them instead of clearing existing scheduler values.
+ */
+export function buildNaiDocumentFromCardEntry(
+  entry,
+  { dimensions = null, convertedTexts = null } = {},
+) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const isTxt = entry.format === "txt_wildcard";
+  const nai = !isTxt && entry.nai && typeof entry.nai === "object" && !Array.isArray(entry.nai)
+    ? entry.nai
+    : {};
+
+  let prompt = "";
+  let uc = "";
+  if (isTxt) {
+    prompt = cleanText(entry.wildcard_syntax)
+      || (cleanText(entry.key) ? `__${cleanText(entry.key)}__` : "");
+  } else {
+    const nativePrompt = cleanText(nai.content);
+    const nativeUc = cleanText(nai.negative);
+    prompt = nativePrompt
+      || cleanText(convertedTexts?.prompt)
+      || cleanText(entry.content);
+    uc = nativeUc
+      || cleanText(convertedTexts?.uc)
+      || cleanText(entry.negative);
+  }
+
+  const naiParams = nai.parameters && typeof nai.parameters === "object" && !Array.isArray(nai.parameters)
+    ? nai.parameters
+    : {};
+  const sharedParams = !isTxt && entry.parameters && typeof entry.parameters === "object" && !Array.isArray(entry.parameters)
+    ? entry.parameters
+    : {};
+
+  const parameters = {};
+  const steps = finiteNumber(naiParams.steps);
+  const cfg = finiteNumber(naiParams.cfg ?? naiParams.scale);
+  const cfgRescale = finiteNumber(naiParams.cfg_rescale);
+  const sampler = cleanText(naiParams.sampler);
+  const scheduler = cleanText(naiParams.scheduler ?? naiParams.noise_schedule);
+  if (steps !== null) parameters.steps = Math.trunc(steps);
+  if (cfg !== null) parameters.cfg = cfg;
+  if (sampler) parameters.sampler = sampler;
+  if (scheduler) parameters.scheduler = scheduler;
+  if (cfgRescale !== null) parameters.cfg_rescale = cfgRescale;
+
+  const width = finiteNumber(sharedParams.width ?? naiParams.width);
+  const height = finiteNumber(sharedParams.height ?? naiParams.height);
+  let ratioHint = undefined;
+  if (width !== null && width > 0 && height !== null && height > 0) {
+    const intWidth = Math.trunc(width);
+    const intHeight = Math.trunc(height);
+    parameters.width = intWidth;
+    parameters.height = intHeight;
+    ratioHint = { width: intWidth, height: intHeight };
+  }
+
+  const characters = !isTxt ? normalizeCardNaiCharacters(nai.characters) : [];
+  const hasContent = Boolean(
+    prompt
+    || uc
+    || characters.length
+    || Object.keys(parameters).length,
+  );
+  if (!hasContent) return null;
+
+  const hasValidDimensions = Boolean(
+    dimensions
+    && Number(dimensions.width) > 0
+    && Number(dimensions.height) > 0,
+  );
+  return {
+    source_type: "novelai",
+    source_label: "卡片",
+    card_key: cleanText(entry.key) || undefined,
+    card_name: cleanText(entry.name) || cleanText(entry.key) || undefined,
+    card_has_image: Boolean(entry.has_image),
+    model: null,
+    parameters,
+    ...(ratioHint ? { ratio_hint: ratioHint } : {}),
+    seed: null,
+    ...(prompt ? { prompt } : {}),
+    ...(uc ? { uc } : {}),
+    ...(characters.length ? { characters } : {}),
+    raw_metadata: entry,
+    image_dimensions: hasValidDimensions
+      ? {
+        width: Math.trunc(Number(dimensions.width)),
+        height: Math.trunc(Number(dimensions.height)),
+      }
+      : undefined,
+  };
+}

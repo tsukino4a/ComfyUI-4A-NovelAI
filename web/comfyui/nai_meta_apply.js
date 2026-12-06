@@ -12,10 +12,15 @@ import {
   imageFileFromTransfer,
   imageReferenceFromComboValue,
   imageReferenceLabel,
+  libraryCardFromTransfer,
   normalizeStoredImageReference,
   uploadInputImage,
 } from "./nai_image_drop.js";
-import { applyNaiMetadata, readNaiMetadataSnapshot } from "./nai_meta_core.js";
+import {
+  applyNaiMetadata,
+  readNaiLibraryCardSnapshot,
+  readNaiMetadataSnapshot,
+} from "./nai_meta_core.js";
 
 const NODE_CLASS = "NAI Meta Apply";
 const IMAGE_REF_PROPERTY = "nai4a_imported_image_ref";
@@ -100,9 +105,9 @@ function storedImageReference(node) {
 
 function writeImageReference(node, reference) {
   node.properties = node.properties || {};
-  node.properties[IMAGE_REF_PROPERTY] = reference;
+  node.properties[IMAGE_REF_PROPERTY] = reference || null;
   const image = widget(node, "image");
-  if (image) writeNaiNodeWidget(node, image, imageReferenceLabel(reference));
+  if (image) writeNaiNodeWidget(node, image, reference ? imageReferenceLabel(reference) : "");
 }
 
 export function formatNaiMetaApplyStatus(result, hasEnabledSelection, t) {
@@ -119,6 +124,7 @@ export function formatNaiMetaApplyError(error, t) {
   if ([
     "仅支持 NovelAI 原图元数据",
     "图片中没有识别到正面或负面提示词",
+    "卡片中没有可用的 NAI 内容",
   ].includes(message)) {
     return t("没有可用的 NAI 元数据");
   }
@@ -198,13 +204,13 @@ function setupNode(node) {
   }
   syncAppend();
 
-  const showStoredPreview = (reference) => {
+  const showStoredPreview = (reference, emptyMessage = "") => {
     const url = buildStoredImageUrl(reference, viewPath());
     if (!url) {
       previewImage.removeAttribute("src");
       previewImage.hidden = true;
       previewEmpty.hidden = false;
-      previewEmpty.textContent = t("选择或拖入预览图");
+      previewEmpty.textContent = emptyMessage || t("选择或拖入预览图");
       return;
     }
     previewImage.src = url;
@@ -266,8 +272,59 @@ function setupNode(node) {
     }
   };
 
+  const applyLibraryCard = async (card) => {
+    const current = ++generation;
+    setStatus(t("正在读取并应用卡片内容…"));
+    try {
+      const { entry, file, document } = await readNaiLibraryCardSnapshot(card);
+      if (current !== generation) return;
+      let reference = null;
+      if (file) {
+        try {
+          reference = await uploadInputImage(
+            file,
+            (url, init) => api.fetchApi(url, init),
+          );
+        } catch (_) {
+          reference = null;
+        }
+      }
+      if (current !== generation) return;
+      writeImageReference(node, reference);
+      showStoredPreview(
+        reference,
+        reference ? "" : t("无示例图 · {name}", { name: entry?.name || card.name }),
+      );
+      const selection = {
+        require_novelai: true,
+        prompt: widget(node, "Prompt")?.value === true,
+        uc: widget(node, "UC")?.value === true,
+        characters: characters?.value === true,
+        append_characters: characters?.value === true && append?.value === true,
+        settings: widget(node, "Settings")?.value === true,
+        seed: widget(node, "Seed")?.value === true,
+      };
+      const result = applyNaiMetadata(node, document, selection);
+      const hasEnabledSelection = [
+        selection.prompt,
+        selection.uc,
+        selection.characters,
+        selection.settings,
+        selection.seed,
+      ].some(Boolean);
+      setStatus(formatNaiMetaApplyStatus(result, hasEnabledSelection, t));
+    } catch (error) {
+      if (current === generation) setStatus(formatNaiMetaApplyError(error, t));
+    }
+  };
+
   const importTransfer = async (dataTransfer) => {
     try {
+      const libraryCard = libraryCardFromTransfer(dataTransfer);
+      if (libraryCard?.dragMode === "card") {
+        await applyLibraryCard(libraryCard);
+        return true;
+      }
       const file = await imageFileFromTransfer(dataTransfer, { viewPath: viewPath() });
       if (!file) return false;
       await applyFile(file);

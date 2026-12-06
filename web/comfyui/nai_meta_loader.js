@@ -10,11 +10,13 @@ import {
   bindOfficialImageDrop,
   buildStoredImageUrl,
   imageFileFromTransfer,
+  libraryCardFromTransfer,
   normalizeStoredImageReference,
   uploadInputImage,
 } from "./nai_image_drop.js";
 import {
   applyNaiMetadata,
+  readNaiLibraryCardSnapshot,
   readNaiMetadataSnapshot,
   sendAllNaiPrompts,
   sendNaiMetadataCharacter,
@@ -380,7 +382,8 @@ function setupNode(node) {
 
   const addParameterCard = (payload) => {
     const parameters = payload.parameters || {};
-    const hasParameters = Object.keys(parameters).length || payload.seed !== null;
+    const hasParameters = Object.keys(parameters).length
+      || (payload.seed !== null && payload.seed !== undefined);
     if (!hasParameters) return;
     const card = document.createElement("section");
     card.className = "nai4a-meta-card parameters";
@@ -515,18 +518,31 @@ function setupNode(node) {
       scheduleTextResize();
       return;
     }
-    preview.hidden = false;
-    splitter.hidden = false;
+    const hidePreview = document.card_has_image === false
+      && !normalizeStoredImageReference(node.properties?.[IMAGE_REF_PROPERTY]);
+    preview.hidden = hidePreview;
+    splitter.hidden = hidePreview;
     const isNai = document.source_type === "novelai";
-    title.textContent = isNai ? t("NovelAI 图片元数据") : t("图片提示词元数据");
+    if (document.source_label === "卡片") {
+      title.textContent = document.card_name
+        ? t("提示词卡片 · {name}", { name: document.card_name })
+        : t("提示词卡片数据");
+    } else {
+      title.textContent = isNai ? t("NovelAI 图片元数据") : t("图片提示词元数据");
+    }
     rawButton.hidden = !document.raw_metadata;
     if (isNai && document.model) addModelCard(document);
     if (isNai) addParameterCard(document);
+    const sendAllEligible = isNai && Boolean(
+      String(document.prompt || "").trim()
+      || String(document.uc || "").trim()
+      || (Array.isArray(document.characters) && document.characters.length),
+    );
     list.appendChild(textCard({
       kind: "prompt", title: t("正面提示词"), text: document.prompt || "",
       sendTitle: t("发送正面提示词"), setStatus, t,
       sendAllTitle: t("发送所有提示词和角色（替换）"),
-      onSendAll: isNai ? () => sendAllNaiPrompts(node, document) : null,
+      onSendAll: sendAllEligible ? () => sendAllNaiPrompts(node, document) : null,
       onSend: () => {
         const result = applyNaiMetadata(node, document, { prompt: true });
         return sentStatus(result);
@@ -588,8 +604,47 @@ function setupNode(node) {
     }
   };
 
+  const loadLibraryCard = async (card) => {
+    setStatus(t("正在读取卡片内容…"));
+    try {
+      const { file, document, promptJson } = await readNaiLibraryCardSnapshot(card);
+      let reference = null;
+      if (file) {
+        try {
+          reference = await uploadInputImage(
+            file,
+            (url, init) => api.fetchApi(url, init),
+          );
+        } catch (_) {
+          reference = null;
+        }
+      }
+      node.properties = node.properties || {};
+      node.properties[IMAGE_REF_PROPERTY] = reference;
+      writeNaiNodeWidget(node, imported, promptJson);
+      render(document);
+      if (reference) {
+        showStoredPreview(reference, document.image_dimensions);
+      } else {
+        previewImage.removeAttribute("src");
+        previewImage.hidden = true;
+        previewEmpty.hidden = false;
+        previewSize.textContent = "";
+      }
+      setStatus(t("已读取卡片内容"));
+      node.graph?.change?.();
+    } catch (error) {
+      setStatus(error?.message || String(error));
+    }
+  };
+
   const importTransfer = async (dataTransfer) => {
     try {
+      const libraryCard = libraryCardFromTransfer(dataTransfer);
+      if (libraryCard?.dragMode === "card") {
+        await loadLibraryCard(libraryCard);
+        return true;
+      }
       const file = await imageFileFromTransfer(dataTransfer, { viewPath: viewPath() });
       if (!file) return false;
       await loadFile(file);

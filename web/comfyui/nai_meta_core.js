@@ -11,14 +11,17 @@ import {
 } from "./nai_prompt_scheduler.js";
 import {
   NAI_SAMPLER_NODE_CLASS,
+  applyNaiSamplerRatioHint,
   applyNaiSamplerSettingsPlan,
 } from "./nai_sampler.js";
 import {
+  buildNaiDocumentFromCardEntry,
   extractNovelAIStealthMetadata,
   parseNovelAIMetadata,
   parsePromptOnlyMetadata,
   sanitizeNaiRawMetadata,
 } from "./nai_image_metadata.js";
+import { fetchImageFile } from "./nai_image_drop.js";
 
 export const NAI_MODEL_NODE_CLASS = "NovelAI4AModel";
 
@@ -97,6 +100,87 @@ export async function readNaiMetadataSnapshot(file, { requireNovelAI = false } =
   return { document, promptJson: JSON.stringify(document) };
 }
 
+async function convertComfyCardTextsToNai(entry) {
+  if (!entry || entry.format === "txt_wildcard") return null;
+  const nai = entry.nai && typeof entry.nai === "object" && !Array.isArray(entry.nai)
+    ? entry.nai
+    : {};
+  const needsPrompt = !String(nai.content || "").trim() && Boolean(String(entry.content || "").trim());
+  const needsUc = !String(nai.negative || "").trim() && Boolean(String(entry.negative || "").trim());
+  if (!needsPrompt && !needsUc) return null;
+
+  const keys = [];
+  const texts = [];
+  if (needsPrompt) {
+    keys.push("prompt");
+    texts.push(String(entry.content || ""));
+  }
+  if (needsUc) {
+    keys.push("uc");
+    texts.push(String(entry.negative || ""));
+  }
+  try {
+    const response = await fetch("/pm4a/api/convert/anima-to-nai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ texts }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data?.success === false || !Array.isArray(data?.results)) return null;
+    const converted = {};
+    keys.forEach((key, index) => {
+      const value = data.results[index]?.text;
+      if (typeof value === "string") converted[key] = value;
+    });
+    return converted;
+  } catch (_) {
+    return null;
+  }
+}
+
+export async function readNaiLibraryCardSnapshot(cardPayload) {
+  const key = String(cardPayload?.key || "").trim();
+  const entryPath = String(
+    cardPayload?.entryUrl || (key ? `/pm4a/api/entry?key=${encodeURIComponent(key)}` : ""),
+  ).trim();
+  if (!entryPath) throw new Error("卡片中没有可用的 NAI 内容");
+  const entryUrl = new URL(entryPath, location.href);
+  if (entryUrl.origin !== location.origin) {
+    throw new Error("卡片数据读取失败：403");
+  }
+
+  const response = await fetch(entryUrl.href, { cache: "no-store" });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload?.success === false || !payload?.entry) {
+    throw new Error(payload?.error || `卡片数据读取失败：${response.status}`);
+  }
+
+  const entry = payload.entry;
+  const convertedTexts = await convertComfyCardTextsToNai(entry);
+  let file = null;
+  let dimensions = null;
+  const imagePath = String(
+    cardPayload?.imageUrl
+    || (entry.has_image && entry.key ? `/pm4a/api/image?key=${encodeURIComponent(entry.key)}` : ""),
+  ).trim();
+  if (entry.has_image && imagePath) {
+    try {
+      const imageUrl = new URL(imagePath, location.href);
+      if (imageUrl.origin === location.origin) {
+        file = await fetchImageFile(imageUrl, entry.name || cardPayload?.name || "card");
+        dimensions = await imageDimensions(file);
+      }
+    } catch (_) {
+      file = null;
+      dimensions = null;
+    }
+  }
+
+  const document = buildNaiDocumentFromCardEntry(entry, { dimensions, convertedTexts });
+  if (!document) throw new Error("卡片中没有可用的 NAI 内容");
+  return { entry, file, document, promptJson: JSON.stringify(document) };
+}
+
 function schedulerTargets(host, required = true) {
   return allTargets(naiSchedulerNodes(host?.graph || app.graph), " NAI 提示词调度器", required);
 }
@@ -129,16 +213,35 @@ export function applyNaiMetadata(host, document, selection = {}) {
     throw new Error("仅支持 NovelAI 原图元数据");
   }
   const parameters = samplingParameters(document.parameters || {});
+  const ratioHint = document.ratio_hint
+    && Number(document.ratio_hint.width) > 0
+    && Number(document.ratio_hint.height) > 0
+    ? {
+      width: Math.trunc(Number(document.ratio_hint.width)),
+      height: Math.trunc(Number(document.ratio_hint.height)),
+    }
+    : null;
   const hasSeed = document.seed !== null && document.seed !== undefined;
   const wantsModel = Boolean(selection.settings && document.model?.label);
   const wantsParameters = Boolean(selection.settings && Object.keys(parameters).length);
+  const wantsRatio = Boolean(selection.settings && ratioHint);
   const wantsSeed = Boolean(selection.seed && hasSeed);
   const wantsPrompt = Boolean(selection.prompt && typeof document.prompt === "string");
   const wantsUc = Boolean(selection.uc && typeof document.uc === "string");
   const wantsCharacters = Boolean(selection.characters && Array.isArray(document.characters));
   const models = modelTargets(host, wantsModel);
   const samplers = samplerTargets(host, wantsParameters || wantsSeed);
-  const schedulers = schedulerTargets(host, wantsPrompt || wantsUc || wantsCharacters);
+  const ratioOnlyNeedsScheduler = wantsRatio
+    && !wantsModel
+    && !wantsParameters
+    && !wantsSeed
+    && !wantsPrompt
+    && !wantsUc
+    && !wantsCharacters;
+  const schedulers = schedulerTargets(
+    host,
+    wantsPrompt || wantsUc || wantsCharacters || ratioOnlyNeedsScheduler,
+  );
   const applied = [];
   if (wantsModel) {
     for (const model of models) {
@@ -153,6 +256,12 @@ export function applyNaiMetadata(host, document, selection = {}) {
       (sampler) => applyNaiSamplerSettingsPlan(sampler, { parameters }).updated.length,
     );
     if (updated) applied.push("生成参数");
+  }
+  if (wantsRatio && schedulers.length) {
+    const updated = schedulers.some(
+      (scheduler) => Boolean(applyNaiSamplerRatioHint?.(scheduler, { ratio_hint: ratioHint })),
+    );
+    if (updated) applied.push("分辨率");
   }
   if (wantsSeed) {
     for (const sampler of samplers) {
@@ -188,13 +297,22 @@ export function applyNaiMetadata(host, document, selection = {}) {
 export function sendAllNaiPrompts(host, document) {
   const schedulers = schedulerTargets(host);
   if (document?.source_type === "novelai") {
-    const characters = Array.isArray(document.characters) ? document.characters : [];
-    sendToSchedulers(schedulers, (scheduler) => (
-      scheduler.__nai4aSchedulerReceiveSlot?.("quality", String(document.prompt || ""), "replace")
-      && scheduler.__nai4aSchedulerReceiveSlot?.("negative", String(document.uc || ""), "replace")
-      && scheduler.__nai4aSchedulerReceiveCharacters?.(characters, "replace")
-    ));
-    return "已发送全部提示词和角色";
+    const hasPrompt = typeof document.prompt === "string";
+    const hasUc = typeof document.uc === "string";
+    const hasCharacters = Array.isArray(document.characters);
+    sendToSchedulers(schedulers, (scheduler) => {
+      if (hasPrompt && !scheduler.__nai4aSchedulerReceiveSlot?.("quality", document.prompt, "replace")) {
+        return false;
+      }
+      if (hasUc && !scheduler.__nai4aSchedulerReceiveSlot?.("negative", document.uc, "replace")) {
+        return false;
+      }
+      if (hasCharacters && !scheduler.__nai4aSchedulerReceiveCharacters?.(document.characters, "replace")) {
+        return false;
+      }
+      return true;
+    });
+    return hasCharacters ? "已发送全部提示词和角色" : "已发送正面和负面提示词";
   }
   sendToSchedulers(schedulers, (scheduler) => {
     if (!scheduler.__nai4aSchedulerReceiveSlot?.("action", String(document?.prompt || ""), "replace")) {
