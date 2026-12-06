@@ -8,6 +8,8 @@ Chinese video guide (Bilibili): https://www.bilibili.com/video/BV1Cz4968EVi
 
 A standalone NovelAI image-generation plugin for ComfyUI, supporting NovelAI Diffusion V4.5 and later only. It provides native NAI prompt scheduling, multi-character prompting, text-to-image / image-to-image / inpainting, Vibe and Precise Reference resources, metadata reuse, account usage monitoring, and byte-for-byte saving of NovelAI's original PNG or lossless WebP output.
 
+**1.2.1** — Supports 4A Prompt Manager 1.6.0's **Card data** drag mode in NAI Meta Loader and NAI Meta Apply: dragging library cards (with or without preview images) reads and applies saved NAI prompts (converting Comfy prompts automatically when native NAI text is absent), characters with coordinates, sampling settings, and aspect-ratio resolution while skipping empty fields; external images still read embedded metadata as before. Also fixes NAI Meta Loader textarea clipping on scrollbar reflow and character polarity switches.
+
 **1.2.0** adds Precise Reference for V5 Full and V5 Curated, including Outfit Reference and model-specific reference controls.
 
 **1.1.3** — non-NAI images without 4APM or A1111 metadata can have their positive and negative prompts read from ComfyUI's native metadata; supports the newer ComfyUI assets panel, so images dragged from output subfolders load correctly.
@@ -96,7 +98,7 @@ For V4.5 Vibe Transfer, switch to **Vibe** and drop an image or a `.naiv4vibe` f
 
 NAI Meta Loader reproduces the 4APM metadata-card layout for NovelAI images: model, generation settings, positive and negative prompts, and one card per character. Individual actions can send a model, settings, prompt, or appended character; the combined prompt action replaces the complete prompt and character set. Both the Loader and Meta Apply send to every matching NAI node in the workflow, so no target needs to be selected.
 
-NAI Meta Apply accepts original NovelAI images and independently toggles positive prompt, negative prompt, characters, character append mode, model and generation settings, and seed. Applying model and generation settings intentionally does not overwrite resolution. Applying only the positive prompt preserves the Scheduler's character, action, and scene fields. Non-NAI images can still be inspected for positive / negative text (read from 4APM, A1111, or ComfyUI native metadata, in that order), but their models and generation settings are not interpreted as NovelAI settings.
+NAI Meta Apply accepts original NovelAI images (and library cards dragged in 4APM's **Card data** mode) and independently toggles positive prompt, negative prompt, characters, character append mode, model and generation settings, and seed. Applying image model and generation settings intentionally does not overwrite resolution; for 4APM cards, empty fields are skipped and shared width/height update the Scheduler by aspect ratio. Applying only the positive prompt preserves the Scheduler's character, action, and scene fields. Non-NAI images can still be inspected for positive / negative text (read from 4APM, A1111, or ComfyUI native metadata, in that order), but their models and generation settings are not interpreted as NovelAI settings.
 
 <p align="center">
   <img src="docs/images/metadata.png" alt="NAI metadata tools" width="900">
